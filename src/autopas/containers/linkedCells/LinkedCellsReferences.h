@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <span>
 #include <vector>
 
 #include "autopas/cells/ReferenceParticleCell.h"
@@ -25,6 +26,7 @@
 #include "autopas/options/LoadEstimatorOption.h"
 #include "autopas/particles/OwnershipState.h"
 #include "autopas/utils/ArrayMath.h"
+#include "autopas/utils/ExceptionHandler.h"
 #include "autopas/utils/ParticleCellHelpers.h"
 #include "autopas/utils/StringUtils.h"
 #include "autopas/utils/WrapOpenMP.h"
@@ -192,6 +194,46 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
   }
 
   void rebuildNeighborLists(TraversalInterface *traversal) override { updateDirtyParticleReferences(); }
+
+  /** @return Number of slots in the owning vector, including dummies without a cell reference. */
+  [[nodiscard]] size_t getParticleSlotCount() const { return _particleList.totalSize(); }
+
+  /**
+   * Reorder the owning vector and redirect each cell entry to the same particle in its new slot.
+   * @param oldSlotForNewSlot Entry i gives the old slot of the particle that will occupy new slot i.
+   * @pre Call during exclusive storage maintenance, with any Verlet lists that use particle addresses invalidated.
+   */
+  void applyParticlePermutation(std::span<const size_t> oldSlotForNewSlot) {
+    const size_t count = _particleList.particles().size();
+    if (oldSlotForNewSlot.size() != count) {
+      utils::ExceptionHandler::exception("Particle permutation has {} entries for {} slots.", oldSlotForNewSlot.size(),
+                                         count);
+      return;
+    }
+    // count is outside the range of valid slots, so it marks an old slot we have not seen yet.
+    std::vector<size_t> newSlotForOldSlot(count, count);
+    for (size_t newSlot = 0; newSlot < count; ++newSlot) {
+      const size_t oldSlot = oldSlotForNewSlot[newSlot];
+      if (oldSlot >= count or newSlotForOldSlot[oldSlot] != count) {
+        utils::ExceptionHandler::exception("Particle permutation contains an invalid or repeated slot {}.", oldSlot);
+        return;
+      }
+      newSlotForOldSlot[oldSlot] = newSlot;
+    }
+
+    updateDirtyParticleReferences();
+    // applies the permutation
+    const auto oldParticles = _particleList.reorderParticles(oldSlotForNewSlot);
+    const auto newParticles = _particleList.particles();
+    // repairs pointers in place. updateDirtyParticleReferences would clear and refill the entire vector possibly changing the order.
+    for (auto &cell : this->_cells) {
+      for (auto &particle : cell._particles) {
+        const size_t oldSlot = particle - oldParticles.data();
+        particle = &newParticles[newSlotForOldSlot[oldSlot]];
+      }
+    }
+    _particleList.markAsClean();
+  }
 
   /**
    * Rebuild dirty cell references from particle positions. Dummy particles receive no new reference.

@@ -97,6 +97,26 @@ class ParticleVector {
   [[nodiscard]] std::span<Particle_T> particles() { return _particleListImp; }
 
   /**
+   * Copy particles into the requested slot order and install the new vector.
+   * @param oldSlotForNewSlot A validated permutation of all current slot indices.
+   * @return The original particle storage. The caller keeps it alive to translate
+   * each cell pointer's old slot into the particle's new address.
+   */
+  [[nodiscard]] std::vector<Particle_T> reorderParticles(std::span<const size_t> oldSlotForNewSlot) {
+    std::vector<Particle_T> reordered;
+    reordered.reserve(_particleListImp.capacity());
+    for (const size_t oldSlot : oldSlotForNewSlot) {
+      reordered.push_back(_particleListImp[oldSlot]);
+    }
+    // exchanges storage location
+    _particleListImp.swap(reordered);
+    _dirty = true;
+    _dirtyIndex = 0;
+    // returns original particle vector (after swap), in which the cells still point until we repair them
+    return reordered;
+  }
+
+  /**
    * Roll back the last append if inserting the new particle's cell pointer failed.
    * @pre The last particle has no cell pointer. All earlier cell pointers are valid.
    * Removing the last slot preserves the addresses of all earlier particles.
@@ -110,7 +130,7 @@ class ParticleVector {
    * Get the number of Particles in the data structure.
    * @return Total number of Particles
    */
-  int totalSize() { return _particleListImp.size(); }
+  [[nodiscard]] size_t totalSize() const { return _particleListImp.size(); }
 
   /**
    * Get the number of dirty Particles in the data structure.

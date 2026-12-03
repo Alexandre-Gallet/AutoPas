@@ -6,13 +6,42 @@
 
 #include "LinkedCellsTest.h"
 
+#include <gmock/gmock.h>
+
+#include <array>
 #include <cstdint>
 #include <map>
+#include <vector>
 
 #include "autopas/particles/OwnershipState.h"
 #include "autopas/utils/ArrayUtils.h"
 
 using LinkedCellsReferencesStorageTest = AutoPasTestBase;
+
+TEST_F(LinkedCellsReferencesStorageTest, particlePermutationReordersStorageAndRepairsCellPointers) {
+  autopas::LinkedCellsReferences<ParticleFP64> storage({1., 1., 1.}, {6., 6., 6.}, 1., .2);
+  const std::array<double, 3> positionA{1.1, 2., 2.};
+  const std::array<double, 3> positionB{3., 2., 2.};
+  const std::array<double, 3> positionC{5., 2., 2.};
+  storage.addParticle({positionA, {}, 10});
+  storage.addParticle({positionB, {}, 20});
+  storage.addParticle({positionC, {}, 30});
+
+  storage.applyParticlePermutation(std::array<size_t, 3>{2, 0, 1});
+
+  // With all ownership states selected, forEach visits the owning vector in physical slot order.
+  std::vector<const ParticleFP64 *> slots;
+  storage.forEach([&](const auto &p) { slots.push_back(&p); }, autopas::IteratorBehavior::ownedOrHaloOrDummy);
+  ASSERT_EQ(slots.size(), 3ul);
+  EXPECT_EQ(slots[0]->getID(), 30ul);
+  EXPECT_EQ(slots[1]->getID(), 10ul);
+  EXPECT_EQ(slots[2]->getID(), 20ul);
+
+  auto &block = storage.getCellBlock();
+  EXPECT_THAT(block.getContainingCell(positionA)._particles, ::testing::ElementsAre(slots[1]));
+  EXPECT_THAT(block.getContainingCell(positionB)._particles, ::testing::ElementsAre(slots[2]));
+  EXPECT_THAT(block.getContainingCell(positionC)._particles, ::testing::ElementsAre(slots[0]));
+}
 
 TEST_F(LinkedCellsReferencesStorageTest, deletingInterleavedHaloKeepsOwnedCellReferences) {
   // construct LinkedCellsReferences object and add 3 owned and one halo particles in the following structure:
