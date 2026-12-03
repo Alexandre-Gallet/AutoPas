@@ -38,6 +38,7 @@ using Backend = autopas::VerletListsReferences<ParticleFP64>;
 using PairTraversal = autopas::VLListIterationTraversal<Backend::ParticleCellType, MPairwiseFunctor>;
 using MolecularBackend = autopas::VerletListsReferences<Molecule>;
 using NeighborRows = std::map<unsigned long, std::multiset<unsigned long>>;
+using autopas::VerletParticleOrder;
 
 // The all-ownership forEach walks the underlying particle vector in physical slot order.
 template <class Particle>
@@ -45,6 +46,22 @@ std::vector<unsigned long> physicalOrder(autopas::VerletListsReferences<Particle
   std::vector<unsigned long> ids;
   container.forEach([&](const auto &p) { ids.push_back(p.getID()); }, autopas::IteratorBehavior::ownedOrHaloOrDummy);
   return ids;
+}
+
+void rebuildForForceTest(MolecularBackend &container, autopas::TraversalInterface &traversal, VerletParticleOrder order) {
+  const auto insertionOrder = physicalOrder(container);
+  container.rebuildNeighborLists(&traversal);
+  if (order == VerletParticleOrder::none) {
+    EXPECT_EQ(physicalOrder(container), insertionOrder);
+    return;
+  }
+
+  // A shuffle can yield the identity on these small fixtures. Exercise a changed order before comparing forces.
+  constexpr int maxRebuilds = 16;
+  for (int rebuilds = 1; rebuilds < maxRebuilds and physicalOrder(container) == insertionOrder; ++rebuilds) {
+    container.rebuildNeighborLists(&traversal);
+  }
+  ASSERT_NE(physicalOrder(container), insertionOrder) << "The seeded shuffle never changed physical order";
 }
 
 // Decode the CRS indices using current addresses from the owning vector. Keep duplicates visible.
@@ -341,6 +358,72 @@ TEST_P(VerletListsReferencesTest, testReferencesAfterDeletion) {
   expectNeighborRows(container, {});
 }
 
+TEST_P(VerletListsReferencesTest, returningPeriodicHaloKeepsShuffledSlotAndUpdatesATMForces) {
+  MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(),
+                             VerletParticleOrder::random);
+  // Model the lower x subdomain [1, 6) of a periodic box [1, 11). The remote owner at x=10.8 has an image at x=0.8.
+  Molecule remoteOwner{{10.8, 3., 3.}, {}, 30};
+  const auto periodicImage = [&remoteOwner]() {
+    constexpr double periodX = 2. * (boxMax[0] - boxMin[0]);
+    Molecule image = remoteOwner;
+    image.addR({-periodX, 0., 0.});
+    image.setOwnershipState(autopas::OwnershipState::halo);
+    return image;
+  };
+  std::vector<Molecule> reference{{{1.82, 3., 3.}, {}, 10}, {{1.34, 3.4, 3.}, {}, 20}, periodicImage()};
+  container.addParticle(reference[0]);
+  container.addParticle(reference[1]);
+  container.addHaloParticle(reference[2]);
+
+  ATMFunctorType<> atm(cutoff);
+  atm.setParticleProperties(.004);
+  autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, ATMFunctorType<>> traversal(atm, dataLayout,
+                                                                                                    newton3);
+  // The halo was inserted last. Exercise a shuffle that actually moves this particular particle.
+  std::vector<unsigned long> shuffledOrder;
+  for (int attempt = 0; attempt < 16; ++attempt) {
+    container.rebuildNeighborLists(&traversal);
+    shuffledOrder = physicalOrder(container);
+    ASSERT_EQ(shuffledOrder.size(), reference.size());
+    if (shuffledOrder.back() != remoteOwner.getID()) break;
+  }
+  ASSERT_NE(shuffledOrder.back(), remoteOwner.getID());
+  auto halo = container.begin(autopas::IteratorBehavior::halo);
+  ASSERT_TRUE(halo.isValid());
+  const auto haloAddress = reinterpret_cast<std::uintptr_t>(&*halo);
+
+  const auto computeATM = [&]() {
+    atm.initTraversal();
+    container.computeInteractions(&traversal);
+    atm.endTraversal(newton3);
+  };
+  // Owner 10 and the halo are 1.02 apart: inside the list radius (1.2), outside the force cutoff (1.0).
+  computeATM();
+  for (auto it = container.begin(autopas::IteratorBehavior::owned); it.isValid(); ++it) {
+    ASSERT_EQ(it->getF(), (std::array<double, 3>{}));
+  }
+
+  ASSERT_TRUE(container.updateContainer(/*keepNeighborListsValid=*/true).empty());
+  ASSERT_EQ(container.getNumberOfParticles(autopas::IteratorBehavior::dummy), 1ul);
+  remoteOwner.addR({.04, 0., 0.});
+  reference[2] = periodicImage();
+  ASSERT_TRUE(container.updateHaloParticle(reference[2]));
+  halo = container.begin(autopas::IteratorBehavior::halo);
+  ASSERT_TRUE(halo.isValid());
+  ASSERT_EQ(reinterpret_cast<std::uintptr_t>(&*halo), haloAddress);
+  EXPECT_EQ(halo->getID(), remoteOwner.getID());
+  EXPECT_EQ(halo->getR(), reference[2].getR());
+
+  // The same list now contains an active triplet: the refreshed distance is 0.98.
+  computeATM();
+  EXPECT_EQ(physicalOrder(container), shuffledOrder);
+  atm.initTraversal();
+  atm.AoSFunctor(reference[0], reference[1], reference[2], newton3);
+  atm.AoSFunctor(reference[1], reference[0], reference[2], newton3);
+  atm.endTraversal(newton3);
+  expectOwnedForces(container, reference);
+}
+
 // Exercise halo exchange while reusing a Verlet list. Returning halo 2 must recover its old slot
 // with updated coordinates. New halo 3 goes into the buffer and must still contribute to LJ and ATM forces.
 // TODO: Add extensive line by line comments
@@ -443,86 +526,92 @@ TEST_P(VerletListsReferencesTest, testHaloOwnership) {
 }
 
 TEST_P(VerletListsReferencesTest, testLJForces) {
-  // All three pairwise distances are below the cutoff, and the particles start with zero force. The {} between the position and ID initializes the velocity.
-  // The particle’s force starts at zero through its own initialization.
-  MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam());
-  std::vector<Molecule> reference{{{3.2, 3., 3.}, {}, 30}, {{3.8, 3.2, 3.1}, {}, 10}, {{3.5, 3.6, 3.4}, {}, 20}};
-  // copies all particles into the container. The container owns separate copies of the particles
-  for (const auto &p : reference) container.addParticle(p);
-  // create and configure the lj functor object
-  LJFunctorType<> lj(cutoff);
-  lj.setParticleProperties(24., .16);
-  // create the Traversal object
-  autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, LJFunctorType<>> traversal(lj, dataLayout, newton3);
-  // rebuild the neighborLists. Each row should contain the other two particles. With Newton3 disabled, the three rows give six directed interactions.
-  container.rebuildNeighborLists(&traversal);
+  for (const auto order : {VerletParticleOrder::none, VerletParticleOrder::random}) {
+    SCOPED_TRACE(order == VerletParticleOrder::none ? "particle order = none" : "particle order = random");
+    // All three pairwise distances are below the cutoff, and the particles start with zero force. The {} between the position and ID initializes the velocity.
+    // The particle’s force starts at zero through its own initialization.
+    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order);
+    std::vector<Molecule> reference{{{3.2, 3., 3.}, {}, 30}, {{3.8, 3.2, 3.1}, {}, 10}, {{3.5, 3.6, 3.4}, {}, 20}};
+    // copies all particles into the container. The container owns separate copies of the particles
+    for (const auto &p : reference) container.addParticle(p);
+    // create and configure the lj functor object
+    LJFunctorType<> lj(cutoff);
+    lj.setParticleProperties(24., .16);
+    // create the Traversal object
+    autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, LJFunctorType<>> traversal(lj, dataLayout, newton3);
+    // rebuild the neighborLists. Each row should contain the other two particles. With Newton3 disabled, the three rows give six directed interactions.
+    ASSERT_NO_FATAL_FAILURE(rebuildForForceTest(container, traversal, order));
 
-  // initialize lj functor and compute the actual interactions via the container
-  lj.initTraversal();
-  container.computeInteractions(&traversal);
-  lj.endTraversal(newton3);
+    // initialize lj functor and compute the actual interactions via the container
+    lj.initTraversal();
+    container.computeInteractions(&traversal);
+    lj.endTraversal(newton3);
 
-  // Each owner receives contributions from the other two. Enumerate them directly on independent copies.
-  // initialize the lj functor
-  lj.initTraversal();
-  // Compute forces via the copy of the particles in reference by calling LJ functor directly for each ordered pair of distinct particles.
-  for (auto &center : reference) {
-    for (auto &neighbor : reference) {
-      if (center.getID() != neighbor.getID()) lj.AoSFunctor(center, neighbor, newton3);
+    // Each owner receives contributions from the other two. Enumerate them directly on independent copies.
+    // initialize the lj functor
+    lj.initTraversal();
+    // Compute forces via the copy of the particles in reference by calling LJ functor directly for each ordered pair of distinct particles.
+    for (auto &center : reference) {
+      for (auto &neighbor : reference) {
+        if (center.getID() != neighbor.getID()) lj.AoSFunctor(center, neighbor, newton3);
+      }
     }
+    lj.endTraversal(newton3);
+    // match each owned particle by ID and compare x,y and z components of the forces with an absolute tolerance of 1e-10
+    expectOwnedForces(container, reference);
   }
-  lj.endTraversal(newton3);
-  // match each owned particle by ID and compare x,y and z components of the forces with an absolute tolerance of 1e-10
-  expectOwnedForces(container, reference);
 }
 
 TEST_P(VerletListsReferencesTest, testATMForces) {
-  // create the container and the particles. All particles, including the halo particle are within the cutoff distance of each other
-  MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam());
-  std::vector<Molecule> reference{{{1.12, 3.1, 3.1}, {}, 30},  {{1.47, 3.52, 3.21}, {}, 10},
-                                  {{1.25, 3.05, 3.67}, {}, 20}, {{.9, 3.31, 3.29}, {}, 40}};
-  // set the last particle as a halo particle
-  reference.back().setOwnershipState(autopas::OwnershipState::halo);
-  // copies all particles into the container. The container owns separate copies of the particles
-  for (const auto &p : reference) {
-    if (p.isOwned()) {
-      container.addParticle(p);
-    } else {
-      container.addHaloParticle(p);
-    }
-  }
-
-  // create and configure the atm functor object
-  ATMFunctorType<> atm(cutoff);
-  atm.setParticleProperties(.004);
-  // create the traversal object
-  autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, ATMFunctorType<>> traversal(atm, dataLayout,
-                                                                                                    newton3);
-  // rebuild the neighborLists. Each row should contain the other three particles. With Newton3 disabled, the four rows each with 3 neighbors so 12 neighbor entries
-  container.rebuildNeighborLists(&traversal);
-  // initialize atm functor and compute the actual interactions via the container
-  atm.initTraversal();
-  // we only have 9 atm calls because the halo particle is skipped as a center.
-  container.computeInteractions(&traversal);
-  atm.endTraversal(newton3);
-
-  // Each owned center sees three unordered pairs of neighbors. Two of those pairs contain the halo.
-  // initialize the functor
-  atm.initTraversal();
-  // Compute reference forces directly. For each owned center, visit each pair of distinct neighbors once.
-  for (auto &center : reference) {
-    if (not center.isOwned()) continue;
-    for (size_t j = 0; j < reference.size(); ++j) {
-      if (reference[j].getID() == center.getID()) continue;
-      for (size_t k = j + 1; k < reference.size(); ++k) {
-        if (reference[k].getID() == center.getID()) continue;
-        atm.AoSFunctor(center, reference[j], reference[k], newton3);
+  for (const auto order : {VerletParticleOrder::none, VerletParticleOrder::random}) {
+    SCOPED_TRACE(order == VerletParticleOrder::none ? "particle order = none" : "particle order = random");
+    // create the container and the particles. All particles, including the halo particle are within the cutoff distance of each other
+    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order);
+    std::vector<Molecule> reference{{{1.12, 3.1, 3.1}, {}, 30},  {{1.47, 3.52, 3.21}, {}, 10},
+                                    {{1.25, 3.05, 3.67}, {}, 20}, {{.9, 3.31, 3.29}, {}, 40}};
+    // set the last particle as a halo particle
+    reference.back().setOwnershipState(autopas::OwnershipState::halo);
+    // copies all particles into the container. The container owns separate copies of the particles
+    for (const auto &p : reference) {
+      if (p.isOwned()) {
+        container.addParticle(p);
+      } else {
+        container.addHaloParticle(p);
       }
     }
+
+    // create and configure the atm functor object
+    ATMFunctorType<> atm(cutoff);
+    atm.setParticleProperties(.004);
+    // create the traversal object
+    autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, ATMFunctorType<>> traversal(atm, dataLayout,
+                                                                                                      newton3);
+    // rebuild the neighborLists. Each row should contain the other three particles. With Newton3 disabled, the four rows each with 3 neighbors so 12 neighbor entries
+    ASSERT_NO_FATAL_FAILURE(rebuildForForceTest(container, traversal, order));
+    // initialize atm functor and compute the actual interactions via the container
+    atm.initTraversal();
+    // we only have 9 atm calls because the halo particle is skipped as a center.
+    container.computeInteractions(&traversal);
+    atm.endTraversal(newton3);
+
+    // Each owned center sees three unordered pairs of neighbors. Two of those pairs contain the halo.
+    // initialize the functor
+    atm.initTraversal();
+    // Compute reference forces directly. For each owned center, visit each pair of distinct neighbors once.
+    for (auto &center : reference) {
+      if (not center.isOwned()) continue;
+      for (size_t j = 0; j < reference.size(); ++j) {
+        if (reference[j].getID() == center.getID()) continue;
+        for (size_t k = j + 1; k < reference.size(); ++k) {
+          if (reference[k].getID() == center.getID()) continue;
+          atm.AoSFunctor(center, reference[j], reference[k], newton3);
+        }
+      }
+    }
+    atm.endTraversal(newton3);
+    // match each owned particle  (the halo particle receives no update) by ID and compare x,y and z components of the forces with an absolute tolerance of 1e-10
+    expectOwnedForces(container, reference);
   }
-  atm.endTraversal(newton3);
-  // match each owned particle  (the halo particle receives no update) by ID and compare x,y and z components of the forces with an absolute tolerance of 1e-10
-  expectOwnedForces(container, reference);
 }
 
 INSTANTIATE_TEST_SUITE_P(Generated, VerletListsReferencesTest, ::testing::Values(1.0, 2.0),
