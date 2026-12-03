@@ -1,5 +1,5 @@
 # This yaml file creates a simple simulation box to be run with 3-body functors.
-container                            :  [VerletLists] # DirectSum
+container                            :  [VerletListsReferences] # DirectSum
 functor-3b                           :  axilrod-teller-muto
 traversal-3b                         :  [vl_list_iteration] # ds_sequential
 newton3-3b                           :  [disabled]

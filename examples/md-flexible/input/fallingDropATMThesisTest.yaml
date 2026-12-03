@@ -1,0 +1,68 @@
+# Small falling drop for comparing reference-backed and ordinary Verlet lists.
+container                            :  [VerletLists]
+
+# Three-body configuration (Axilrod-Teller-Muto)
+functor-3b                           :  axilrod-teller-muto
+traversal-3b                         :  [vl_list_iteration]
+newton3-3b                           :  [disabled]
+data-layout-3b                       :  [AoS]
+
+# Two-body configuration (Lennard-Jones)
+functor                              :  lj-hwy
+traversal                            :  [vl_list_iteration]
+newton3                              :  [disabled]
+data-layout                          :  [AoS]
+
+# Neighbor lists and tuning
+verlet-rebuild-frequency             :  10
+verlet-skin-radius                   :  0.2
+tuning-strategies                    :  []
+
+# Simulation domain, time integration, and downward force
+cutoff                               :  2.5
+cell-size                            :  [1]
+deltaT                               :  0.002
+iterations                           :  1000
+box-min                              :  [0, 0, 0]
+box-max                              :  [12, 12, 14]
+boundary-type                        :  [reflective, reflective, reflective]
+globalForce                          :  [0, 0, -12]
+fastParticlesThrow                   :  false
+
+
+# Site properties shared by the bed and the drop
+Sites:
+  0:
+    epsilon                          :  1.0
+    sigma                            :  1.0
+    mass                             :  1.0
+    nu                               :  0.073
+
+# Initial geometry and velocities
+Objects:
+  # Stationary, close-packed particle bed
+  CubeClosestPacked:
+    0:
+      box-length                     :  [12, 12, 3]
+      bottomLeftCorner               :  [0, 0, 0]
+      particle-spacing               :  1.122462048
+      velocity                       :  [0, 0, 0]
+      particle-type-id               :  0
+      structure                      :  fcc
+      centered                       :  true
+  # Falling drop; radius is in particle spacings
+  Sphere:
+    0:
+      center                         :  [6, 6, 8]
+      radius                         :  2
+      particle-spacing               :  1.122462048
+      velocity                       :  [0, 0, -2]
+      particle-type-id               :  0
+
+# Output configuration for the log and ParaView time series
+log-level                            :  info
+no-end-config                        :  true
+no-progress-bar                      :  false
+vtk-filename                         :  fallingDropATMThesisTest
+vtk-output-folder                    :  fallingDropATMThesisTestVerletListsOutput
+vtk-write-frequency                  :  10
