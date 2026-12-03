@@ -39,6 +39,14 @@ using PairTraversal = autopas::VLListIterationTraversal<Backend::ParticleCellTyp
 using MolecularBackend = autopas::VerletListsReferences<Molecule>;
 using NeighborRows = std::map<unsigned long, std::multiset<unsigned long>>;
 
+// The all-ownership forEach walks the underlying particle vector in physical slot order.
+template <class Particle>
+std::vector<unsigned long> physicalOrder(autopas::VerletListsReferences<Particle> &container) {
+  std::vector<unsigned long> ids;
+  container.forEach([&](const auto &p) { ids.push_back(p.getID()); }, autopas::IteratorBehavior::ownedOrHaloOrDummy);
+  return ids;
+}
+
 // Decode the CRS indices using current addresses from the owning vector. Keep duplicates visible.
 template <class Particle>
 void expectNeighborRows(autopas::VerletListsReferences<Particle> &container, const NeighborRows &expected) {
@@ -200,6 +208,37 @@ TEST_P(VerletListsReferencesTest, testCutoffAndSkin) {
   for (const auto &p : container) {
     EXPECT_EQ(p.getF(), (std::array<double, 3>{})) << "owner " << p.getID();
   }
+}
+
+TEST_P(VerletListsReferencesTest, randomRebuildChangesPhysicalOrderAndPreservesNeighborRows) {
+  Backend baseline(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam());
+  Backend shuffled(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam(), autopas::VerletParticleOrder::random);
+  // At spacing 0.65, only adjacent particles are within the list radius of 1.2.
+  for (unsigned long id = 0; id < 8; ++id) {
+    const ParticleFP64 particle({1.2 + 0.65 * id, 3., 3.}, {}, id);
+    baseline.addParticle(particle);
+    shuffled.addParticle(particle);
+  }
+  const auto insertionOrder = physicalOrder(baseline);
+
+  MPairwiseFunctor functor;
+  PairTraversal traversal(functor, dataLayout, newton3);
+  baseline.rebuildNeighborLists(&traversal);
+  shuffled.rebuildNeighborLists(&traversal);
+  EXPECT_EQ(physicalOrder(baseline), insertionOrder);
+  const auto shuffledOrder = physicalOrder(shuffled);
+  EXPECT_NE(shuffledOrder, insertionOrder);
+  const NeighborRows expected{{0, {1}},    {1, {0, 2}}, {2, {1, 3}}, {3, {2, 4}},
+                              {4, {3, 5}}, {5, {4, 6}}, {6, {5, 7}}, {7, {6}}};
+  ASSERT_NO_FATAL_FAILURE(expectNeighborRows(baseline, expected));
+  ASSERT_NO_FATAL_FAILURE(expectNeighborRows(shuffled, expected));
+
+  // Reuse the rebuilt lists. Seven adjacent pairs give fourteen directed calls with Newton3 disabled.
+  const auto indexAfterRebuild = shuffled.getParticleIndex();
+  EXPECT_CALL(functor, AoSFunctor(::testing::_, ::testing::_, false)).Times(14);
+  shuffled.computeInteractions(&traversal);
+  EXPECT_EQ(physicalOrder(shuffled), shuffledOrder);
+  EXPECT_EQ(shuffled.getParticleIndex(), indexAfterRebuild);
 }
 
 // Move particle 30 into range of particle 20 and check that rebuilding adds the new neighbor
