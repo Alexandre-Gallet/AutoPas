@@ -6,21 +6,29 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <numeric>
 #include <random>
+#include <utility>
 #include <vector>
 
 #include "autopas/containers/linkedCells/LinkedCellsReferences.h"
+#include "autopas/containers/linkedCells/SpatialBinGrid.h"
 #include "autopas/containers/verletListsCellBased/verletLists/VerletLists.h"
+#include "autopas/options/IteratorBehavior.h"
 #include "autopas/utils/ExceptionHandler.h"
+#include "autopas/utils/Morton.h"
 
 namespace autopas {
 
 //TODO: Move this choice into yaml letting the user of AutoPas decide which Sorting to use
 /** Physical ordering policy for the particle vector in VerletListsReferences. */
 enum class VerletParticleOrder {
-  none,   ///< Keep the existing storage order.
-  random  ///< Request a random permutation.
+  none,    ///< Keep the existing storage order.
+  random,  ///< Request a random permutation.
+  morton   ///< Order particles by their 3D Morton keys.
 };
 
 /**
@@ -41,11 +49,15 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
    * @param buildVerletListType Data layout for neighbor-list construction.
    * @param cellSizeFactor Cell size relative to the interaction length.
    * @param particleOrder Physical ordering policy for the particle vector.
+   * @param mortonGridLevel Morton bin resolution relative to the linked cells. Zero uses one bin per cell.
    */
   VerletListsReferences(const std::array<double, 3> &boxMin, const std::array<double, 3> &boxMax, double cutoff,
                         double skin, typename Base::BuildVerletListType buildVerletListType = Base::VerletSoA,
-                        double cellSizeFactor = 1.0, VerletParticleOrder particleOrder = VerletParticleOrder::none)
-      : Base(boxMin, boxMax, cutoff, skin, buildVerletListType, cellSizeFactor), _particleOrder(particleOrder) {}
+                        double cellSizeFactor = 1.0, VerletParticleOrder particleOrder = VerletParticleOrder::none,
+                        int mortonGridLevel = 0)
+      : Base(boxMin, boxMax, cutoff, skin, buildVerletListType, cellSizeFactor),
+        _particleOrder(particleOrder),
+        _mortonGridLevel(mortonGridLevel) {}
 
   /** Apply the selected storage order and repair cell references before assigning Verlet indices. */
   void rebuildNeighborLists(TraversalInterface *traversal) override {
@@ -54,6 +66,9 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
       std::vector<size_t> oldSlotForNewSlot(this->_linkedCells.getParticleSlotCount());
       std::iota(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), size_t{0});
       std::shuffle(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), _shuffleGenerator);
+      this->_linkedCells.applyParticlePermutation(oldSlotForNewSlot);
+    } else if (_particleOrder == VerletParticleOrder::morton) {
+      const auto oldSlotForNewSlot = buildMortonPermutation();
       this->_linkedCells.applyParticlePermutation(oldSlotForNewSlot);
     } else {
       this->_linkedCells.updateDirtyParticleReferences();
@@ -76,8 +91,38 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
   [[nodiscard]] ContainerOption getContainerType() const override { return ContainerOption::verletListsReferences; }
 
  private:
+  /** @return Old slot indices in Morton order, followed by dummy slots in their original order. */
+  [[nodiscard]] std::vector<size_t> buildMortonPermutation() {
+    const internal::SpatialBinGrid grid{this->_linkedCells.getCellBlock(), _mortonGridLevel, utils::mortonBitsPerAxis};
+    std::vector<std::pair<std::uint64_t, size_t>> keyedSlots;
+    keyedSlots.reserve(this->_linkedCells.getParticleSlotCount());
+    // Visiting all ownership states walks the owning vector in physical slot order.
+    this->_linkedCells.forEach(
+        [&](const Particle_T &particle) {
+          // Every Morton key has bit 63 clear, so this value places dummies after every live particle.
+          auto key = std::numeric_limits<std::uint64_t>::max();
+          if (not particle.isDummy()) {
+            const auto [x, y, z] = grid.getBinCoordinates(particle.getR());
+            key = utils::mortonEncode3D(x, y, z);
+          }
+          keyedSlots.emplace_back(key, keyedSlots.size());
+        },
+        IteratorBehavior::ownedOrHaloOrDummy);
+
+    // Pairs compare by key first and then by old slot, preserving the physical order within each bin.
+    std::sort(keyedSlots.begin(), keyedSlots.end());
+    std::vector<size_t> oldSlotForNewSlot;
+    oldSlotForNewSlot.reserve(keyedSlots.size());
+    for (const auto &[key, oldSlot] : keyedSlots) {
+      oldSlotForNewSlot.push_back(oldSlot);
+    }
+    return oldSlotForNewSlot;
+  }
+
   /** Particle ordering policy selected at construction. */
   const VerletParticleOrder _particleOrder;
+  /** Bin resolution for Morton ordering. */
+  const int _mortonGridLevel;
 
   /** Seed once per container so successive rebuilds follow a reproducible sequence of shuffles. */
   std::minstd_rand _shuffleGenerator{42};

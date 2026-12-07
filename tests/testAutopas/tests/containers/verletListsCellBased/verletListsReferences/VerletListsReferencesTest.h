@@ -13,6 +13,10 @@
 #include "autopas/options/DataLayoutOption.h"
 #include "autopas/options/InteractionTypeOption.h"
 
+namespace autopas {
+enum class VerletParticleOrder;
+}  // namespace autopas
+
 /**
  * Test fixture for the reference-backed Verlet container.
  *
@@ -32,6 +36,9 @@ class VerletListsReferencesTest : public AutoPasTestBase, public ::testing::With
   static constexpr autopas::DataLayoutOption dataLayout{autopas::DataLayoutOption::aos};
   /** Initial Newton3 setting. */
   static constexpr bool newton3{false};
+
+  /** Check slot and neighbor-list reuse when a returning periodic halo enters the ATM cutoff. */
+  void checkReturningPeriodicHalo(autopas::VerletParticleOrder order, int mortonGridLevel) const;
 
   template <class Functor_T>
   void buildAndTraverse(Functor_T &functor, autopas::InteractionTypeOption interactionType,

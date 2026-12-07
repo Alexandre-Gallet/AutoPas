@@ -8,6 +8,7 @@
 
 #include <gmock/gmock.h>
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -40,6 +41,22 @@ using MolecularBackend = autopas::VerletListsReferences<Molecule>;
 using NeighborRows = std::map<unsigned long, std::multiset<unsigned long>>;
 using autopas::VerletParticleOrder;
 
+struct ForceOrderCase {
+  VerletParticleOrder order;
+  int mortonGridLevel;
+  const char *description;
+};
+
+constexpr std::array<ForceOrderCase, 4> forceOrderCases{{
+    {VerletParticleOrder::none, 0, "particle order = none"},
+    {VerletParticleOrder::random, 0, "particle order = random"},
+    {VerletParticleOrder::morton, 0, "particle order = Morton, level 0"},
+    {VerletParticleOrder::morton, 1, "particle order = Morton, level +1"},
+}};
+
+// A seeded shuffle may leave a particle in its original slot on these small fixtures.
+constexpr int maxShuffleRebuilds = 16;
+
 // The all-ownership forEach walks the underlying particle vector in physical slot order.
 template <class Particle>
 std::vector<unsigned long> physicalOrder(autopas::VerletListsReferences<Particle> &container) {
@@ -56,12 +73,12 @@ void rebuildForForceTest(MolecularBackend &container, autopas::TraversalInterfac
     return;
   }
 
-  // A shuffle can yield the identity on these small fixtures. Exercise a changed order before comparing forces.
-  constexpr int maxRebuilds = 16;
+  // Morton ordering must move a particle on the first rebuild.
+  const int maxRebuilds = order == VerletParticleOrder::random ? maxShuffleRebuilds : 1;
   for (int rebuilds = 1; rebuilds < maxRebuilds and physicalOrder(container) == insertionOrder; ++rebuilds) {
     container.rebuildNeighborLists(&traversal);
   }
-  ASSERT_NE(physicalOrder(container), insertionOrder) << "The seeded shuffle never changed physical order";
+  ASSERT_NE(physicalOrder(container), insertionOrder) << "Force fixture remained in insertion order";
 }
 
 // Decode the CRS indices using current addresses from the owning vector. Keep duplicates visible.
@@ -227,6 +244,35 @@ TEST_P(VerletListsReferencesTest, testCutoffAndSkin) {
   }
 }
 
+TEST_P(VerletListsReferencesTest, mortonRebuildOrdersPhysicalSlotsAtCellAndSubcellResolution) {
+  Backend cellLevel(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam(), VerletParticleOrder::morton);
+  Backend subcellLevel(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam(), VerletParticleOrder::morton, 1);
+  MPairwiseFunctor functor;
+  PairTraversal traversal(functor, dataLayout, newton3);
+
+  // The five-unit box has four owned cells per axis at factor 1 and two at factor 2.
+  const double cellLength = 1.25 * GetParam();
+  const double lowerHalf = boxMin[0] + .25 * cellLength;
+  const double upperHalf = boxMin[0] + .75 * cellLength;
+  const double nextCell = boxMin[0] + 1.25 * cellLength;
+  const double lowerHalo = boxMin[0] - .25 * cellLength;
+  for (auto *container : {&cellLevel, &subcellLevel}) {
+    container->addParticle({{lowerHalf, nextCell, lowerHalf}, {}, 40});
+    container->addParticle({{lowerHalf, lowerHalf, lowerHalf}, {}, 60, autopas::OwnershipState::dummy});
+    container->addParticle({{upperHalf, lowerHalf, lowerHalf}, {}, 30});
+    container->addHaloParticle({{nextCell, lowerHalo, lowerHalf}, {}, 20, autopas::OwnershipState::halo});
+    container->addParticle({{upperHalf, lowerHalf, lowerHalf}, {}, 50, autopas::OwnershipState::dummy});
+    container->addParticle({{lowerHalf, lowerHalf, lowerHalf}, {}, 10});
+    ASSERT_THAT(physicalOrder(*container), ::testing::ElementsAre(40ul, 60ul, 30ul, 20ul, 50ul, 10ul));
+    container->rebuildNeighborLists(&traversal);
+  }
+
+  // At level 0 both 30 and 10 have key 7. Halo 20 has key 12 and owner 40 has key 21.
+  EXPECT_THAT(physicalOrder(cellLevel), ::testing::ElementsAre(30ul, 10ul, 20ul, 40ul, 60ul, 50ul));
+  // At level 1 the two x subcells give 10 key 56 and 30 key 57.
+  EXPECT_THAT(physicalOrder(subcellLevel), ::testing::ElementsAre(10ul, 30ul, 20ul, 40ul, 60ul, 50ul));
+}
+
 TEST_P(VerletListsReferencesTest, randomRebuildChangesPhysicalOrderAndPreservesNeighborRows) {
   Backend baseline(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam());
   Backend shuffled(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam(), autopas::VerletParticleOrder::random);
@@ -358,9 +404,9 @@ TEST_P(VerletListsReferencesTest, testReferencesAfterDeletion) {
   expectNeighborRows(container, {});
 }
 
-TEST_P(VerletListsReferencesTest, returningPeriodicHaloKeepsShuffledSlotAndUpdatesATMForces) {
-  MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(),
-                             VerletParticleOrder::random);
+void VerletListsReferencesTest::checkReturningPeriodicHalo(VerletParticleOrder order, int mortonGridLevel) const {
+  MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order,
+                             mortonGridLevel);
   // Model the lower x subdomain [1, 6) of a periodic box [1, 11). The remote owner at x=10.8 has an image at x=0.8.
   Molecule remoteOwner{{10.8, 3., 3.}, {}, 30};
   const auto periodicImage = [&remoteOwner]() {
@@ -379,15 +425,18 @@ TEST_P(VerletListsReferencesTest, returningPeriodicHaloKeepsShuffledSlotAndUpdat
   atm.setParticleProperties(.004);
   autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, ATMFunctorType<>> traversal(atm, dataLayout,
                                                                                                     newton3);
-  // The halo was inserted last. Exercise a shuffle that actually moves this particular particle.
-  std::vector<unsigned long> shuffledOrder;
-  for (int attempt = 0; attempt < 16; ++attempt) {
+  // The halo was inserted last. Move this specific particle before checking its slot during list reuse.
+  const int maxRebuilds = order == VerletParticleOrder::random ? maxShuffleRebuilds : 1;
+  std::vector<unsigned long> orderAfterRebuild;
+  for (int attempt = 0; attempt < maxRebuilds; ++attempt) {
     container.rebuildNeighborLists(&traversal);
-    shuffledOrder = physicalOrder(container);
-    ASSERT_EQ(shuffledOrder.size(), reference.size());
-    if (shuffledOrder.back() != remoteOwner.getID()) break;
+    orderAfterRebuild = physicalOrder(container);
+    ASSERT_EQ(orderAfterRebuild.size(), reference.size());
+    if (orderAfterRebuild.back() != remoteOwner.getID()) break;
   }
-  ASSERT_NE(shuffledOrder.back(), remoteOwner.getID());
+  ASSERT_NE(orderAfterRebuild.back(), remoteOwner.getID());
+  const auto indexAfterRebuild = container.getParticleIndex();
+  const auto neighborsAfterRebuild = container.getNeighborList();
   auto halo = container.begin(autopas::IteratorBehavior::halo);
   ASSERT_TRUE(halo.isValid());
   const auto haloAddress = reinterpret_cast<std::uintptr_t>(&*halo);
@@ -416,12 +465,26 @@ TEST_P(VerletListsReferencesTest, returningPeriodicHaloKeepsShuffledSlotAndUpdat
 
   // The same list now contains an active triplet: the refreshed distance is 0.98.
   computeATM();
-  EXPECT_EQ(physicalOrder(container), shuffledOrder);
+  EXPECT_EQ(physicalOrder(container), orderAfterRebuild);
+  EXPECT_EQ(container.getParticleIndex(), indexAfterRebuild);
+  EXPECT_EQ(container.getNeighborList().offsets, neighborsAfterRebuild.offsets);
+  EXPECT_EQ(container.getNeighborList().indices, neighborsAfterRebuild.indices);
   atm.initTraversal();
   atm.AoSFunctor(reference[0], reference[1], reference[2], newton3);
   atm.AoSFunctor(reference[1], reference[0], reference[2], newton3);
   atm.endTraversal(newton3);
   expectOwnedForces(container, reference);
+}
+
+TEST_P(VerletListsReferencesTest, returningPeriodicHaloKeepsShuffledSlotAndUpdatesATMForces) {
+  checkReturningPeriodicHalo(VerletParticleOrder::random, 0);
+}
+
+TEST_P(VerletListsReferencesTest, returningPeriodicHaloKeepsMortonSlotAndUpdatesATMForces) {
+  for (int level : {0, 1}) {
+    SCOPED_TRACE(::testing::Message() << "Morton grid level " << level);
+    checkReturningPeriodicHalo(VerletParticleOrder::morton, level);
+  }
 }
 
 // Exercise halo exchange while reusing a Verlet list. Returning halo 2 must recover its old slot
@@ -526,12 +589,14 @@ TEST_P(VerletListsReferencesTest, testHaloOwnership) {
 }
 
 TEST_P(VerletListsReferencesTest, testLJForces) {
-  for (const auto order : {VerletParticleOrder::none, VerletParticleOrder::random}) {
-    SCOPED_TRACE(order == VerletParticleOrder::none ? "particle order = none" : "particle order = random");
+  for (const auto &[order, mortonGridLevel, description] : forceOrderCases) {
+    SCOPED_TRACE(description);
     // All three pairwise distances are below the cutoff, and the particles start with zero force. The {} between the position and ID initializes the velocity.
     // The particle’s force starts at zero through its own initialization.
-    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order);
-    std::vector<Molecule> reference{{{3.2, 3., 3.}, {}, 30}, {{3.8, 3.2, 3.1}, {}, 10}, {{3.5, 3.6, 3.4}, {}, 20}};
+    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order,
+                               mortonGridLevel);
+    // ID 30 is inserted last and has the smallest Morton key at both grid levels and cell-size factors.
+    std::vector<Molecule> reference{{{3.8, 3.2, 3.1}, {}, 10}, {{3.5, 3.6, 3.4}, {}, 20}, {{3.2, 3., 3.}, {}, 30}};
     // copies all particles into the container. The container owns separate copies of the particles
     for (const auto &p : reference) container.addParticle(p);
     // create and configure the lj functor object
@@ -563,10 +628,11 @@ TEST_P(VerletListsReferencesTest, testLJForces) {
 }
 
 TEST_P(VerletListsReferencesTest, testATMForces) {
-  for (const auto order : {VerletParticleOrder::none, VerletParticleOrder::random}) {
-    SCOPED_TRACE(order == VerletParticleOrder::none ? "particle order = none" : "particle order = random");
+  for (const auto &[order, mortonGridLevel, description] : forceOrderCases) {
+    SCOPED_TRACE(description);
     // create the container and the particles. All particles, including the halo particle are within the cutoff distance of each other
-    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order);
+    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order,
+                               mortonGridLevel);
     std::vector<Molecule> reference{{{1.12, 3.1, 3.1}, {}, 30},  {{1.47, 3.52, 3.21}, {}, 10},
                                     {{1.25, 3.05, 3.67}, {}, 20}, {{.9, 3.31, 3.29}, {}, 40}};
     // set the last particle as a halo particle
