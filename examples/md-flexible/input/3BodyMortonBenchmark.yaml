@@ -1,8 +1,8 @@
 # Local one-thread LJ + ATM benchmark based on 3BodyTestAlexandreThesis.yaml.
-container                            :  [VerletListsReferences]
+container                            :  [VerletLists]
 functor-3b                           :  axilrod-teller-muto
 traversal-3b                         :  [vl_list_iteration]
-newton3-3b                           :  [disabled]
+newton3-3b                           :  [disabled]y
 data-layout-3b                       :  [AoS]
 
 functor                              :  lj-hwy
