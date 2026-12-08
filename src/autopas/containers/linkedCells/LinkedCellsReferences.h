@@ -95,7 +95,7 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
     // An owned particle may already be outside the domain and still await collection.
     // If this append moves it in memory, reconnect its previous cell to its new address.
     if (_particleList.willReallocateOnAppend() and not _particleList.particles().empty()) {
-      previousCells = getParticleCells();
+      previousCells = buildParticleSlotToCellLookUp();
     }
     _particleList.push_back(p);
     if (not previousCells.empty()) {
@@ -150,7 +150,7 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
     const auto particles = _particleList.particles();
     const auto firstHalo = std::ranges::find_if(particles, [](const auto &p) { return p.isHalo(); });
     if (firstHalo != particles.end()) {
-      auto cells = getParticleCells();
+      auto cells = buildParticleSlotToCellLookUp();
       size_t kept = firstHalo - particles.begin();
       for (size_t i = kept + 1; i < particles.size(); ++i) {
         if (not particles[i].isHalo()) {
@@ -596,22 +596,32 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
   }
 
  private:
-  //TODO: rename the variables for better readability recordOfMap instead of cells, rename the function to not confuse the reader
+
   /**
- * Record which cell currently holds a pointer to each particle slot.
- * @pre Every particle pointer stored in a cell points into the current particle vector.
- * @return A table indexed by particle slot. An entry is null if no cell references that slot.
- */
-  [[nodiscard]] std::vector<ParticleCellType *> getParticleCells() {
-    auto particles = _particleList.particles();
-    std::vector<ParticleCellType *> cells(particles.size(), nullptr);
+   * Build a lookup from each particle's global vector slot to the cell that references it.
+   * @pre Every particle pointer stored in a cell points into the current global particle vector.
+   * @return A vector with one entry per global vector particle slot. Entry i points to the cell
+   * that references the particle in slot i of the global particle vecotr, or is nullptr if no cell does.
+   */
+  [[nodiscard]] std::vector<ParticleCellType *> buildParticleSlotToCellLookUp () {
+    // create a span of _particleList, a light weight view. This is not a full copy
+    auto particlesListSpan = _particleList.particles();
+    // create vector of size particleList
+    std::vector<ParticleCellType *> particleSlotToCellLookUp(particlesListSpan.size(), nullptr);
+    //iterate over reference of LinkedCellsReferences object _cells
     for (auto &cell : this->_cells) {
-      for (const auto *particle : cell._particles) {
-        // Walk the cells in any order. The pointer difference gives the particle's slot in the vector.
-        cells[particle - particles.data()] = &cell;
+      // iterate over particle vector of each LinkedCellReferences cell
+      for (const auto *particlePointer : cell._particles) {
+        // particlesListSpan.data points to slot 0 of _particleList
+        // particle_pointer points to one particle of the current cell
+        // Subtracting both gives the distance from each other in Units Particle, hence an index
+        // This only works if @pre is fulfilled
+        // This may iterate in any order including sequential order
+        const auto slot = particlePointer - particlesListSpan.data();
+        particleSlotToCellLookUp[slot] = &cell;
       }
     }
-    return cells;
+    return particleSlotToCellLookUp;
   }
 
   //TODO: Need variable renaming cells vs cell vs this->_cells are all different objects
