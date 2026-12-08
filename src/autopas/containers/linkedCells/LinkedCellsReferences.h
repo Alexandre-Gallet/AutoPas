@@ -93,14 +93,18 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
     updateDirtyParticleReferences();
     std::vector<ParticleCellType *> previousCells;
     // An owned particle may already be outside the domain and still await collection.
-    // If this append moves it in memory, reconnect its previous cell to its new address.
+    // The previous implementation may have led to an exception.
+    // If an append moves leads to reallocation of the global particle vector, we will
+    // reconnect the cells' pointers to the new addresses of the particles
     if (_particleList.willReallocateOnAppend() and not _particleList.particles().empty()) {
       previousCells = buildParticleSlotToCellLookUp();
     }
+    // append the particle to the end of the global particle vector, which may cause reallocation
     _particleList.push_back(p);
     if (not previousCells.empty()) {
       restoreCellReferences(previousCells);
     }
+    // This step builds the reference for the particle we are adding
     auto &stored = _particleList.particles().back();
     if (not stored.isDummy()) {
       try {
@@ -624,22 +628,28 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
     return particleSlotToCellLookUp;
   }
 
-  //TODO: Need variable renaming cells vs cell vs this->_cells are all different objects
   /**
    * Refill the cells with the current particle addresses, preserving the recorded cell assignments.
-   * @param cells Entry i gives the cell to receive &particles[i], or nullptr to leave that slot
+   * @param particleSlotToCellLookUp Entry i gives the cell to receive &particles[i], or nullptr to leave that slot
    * unreferenced. After an erase, the entries must follow the surviving particles in vector order.
    */
-  void restoreCellReferences(const std::vector<ParticleCellType *> &cells) {
+  void restoreCellReferences(const std::vector<ParticleCellType *> &particleSlotToCellLookUp) {
+    // reallocation invalidates all pointers stored in the cells
+    // halo erasure can shift surviving particles invalidating some references
+    // Clear the old entries so each recorded membership is restored exactly once
     for (auto &cell : this->_cells) {
+      // calls clear() on the std::vector of particle pointers
       cell.clear();
     }
-    auto particles = _particleList.particles();
-    for (size_t i = 0; i < cells.size(); ++i) {
-      //was the cell recorded for particle slot i
-      if (cells[i] != nullptr) {
-        // These memberships were checked at insertion. Each cell retains capacity for all its previous entries.
-        cells[i]->_particles.push_back(&particles[i]);
+    // create a span of _particleList, a light weight view. This is not a full copy
+    auto particlesListSpan = _particleList.particles();
+    // The lookup was recorded before the append, so it covers only the original particles
+    // The caller assigns a references to the newly appended particle separately
+    // After halo erasure, lookup entry i gives the previous cell of the survivor now at slot i.
+    for (size_t i = 0; i < particleSlotToCellLookUp.size(); ++i) {
+      auto *previousCell = particleSlotToCellLookUp[i];
+      if (previousCell != nullptr) {
+        previousCell->_particles.push_back(&particlesListSpan[i]);
       }
     }
   }
