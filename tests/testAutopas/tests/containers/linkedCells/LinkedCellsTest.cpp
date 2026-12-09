@@ -43,7 +43,7 @@ TEST_F(LinkedCellsReferencesStorageTest, deletingInterleavedHaloKeepsOwnedCellRe
   std::map<unsigned long, size_t> actualCells;
   for (size_t i = 0; i < storage.getCells().size(); ++i) {
     for (const auto *p : storage.getCells()[i]._particles) {
-      //checks that the pointer p is in the live map of particles without dereferencing it incase of a dangling pointer
+      // checks that the pointer p is in the live map of particles without dereferencing it incase of a dangling pointer
       ASSERT_TRUE(live.contains(p));
       // Insertion succeeds only the first time this particle ID is found across all cells.
       EXPECT_TRUE(actualCells.emplace(live.at(p), i).second);
@@ -53,7 +53,8 @@ TEST_F(LinkedCellsReferencesStorageTest, deletingInterleavedHaloKeepsOwnedCellRe
 }
 
 TEST_F(LinkedCellsReferencesStorageTest, growthKeepsLeavingOwnerInItsCellUntilCollection) {
-  // Record particle 10's cell and address, then move its position just outside the domain. Its original cell still holds its pointer.
+  // Record particle 10's cell and address, then move its position just outside the domain. Its original cell still
+  // holds its pointer.
   autopas::LinkedCellsReferences<ParticleFP64> storage({1., 1., 1.}, {6., 6., 6.}, 1., .2);
   storage.addParticle({{1.02, 2., 2.}, {}, 10});
   auto &originalCell = storage.getCellBlock().getContainingCell({1.02, 2., 2.});

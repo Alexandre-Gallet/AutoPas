@@ -178,7 +178,8 @@ class LinkedCells : public CellBasedParticleContainer<FullParticleCell<Particle_
           // if not in cell
           if (utils::notInBox(pIter->getR(), cellLowerCorner, cellUpperCorner)) {
             myInvalidParticles.push_back(*pIter);
-            // This does not actually swap particles, instead it overrides invalid particle with last particle, then deletes last particle
+            // This does not actually swap particles, instead it overrides invalid particle with last particle, then
+            // deletes last particle
             *pIter = particleVec.back();
             particleVec.pop_back();
             // no increment in this clause because the inserted particle must now be checked

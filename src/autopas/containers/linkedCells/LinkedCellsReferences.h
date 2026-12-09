@@ -120,7 +120,9 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
   /**
    * @copydoc ParticleContainerInterface::addHaloParticleImpl()
    */
-  void addHaloParticleImpl(const Particle_T &haloParticle) override { LinkedCellsReferences::addParticleImpl(haloParticle); }
+  void addHaloParticleImpl(const Particle_T &haloParticle) override {
+    LinkedCellsReferences::addParticleImpl(haloParticle);
+  }
 
   /**
    * @copydoc ParticleContainerInterface::updateHaloParticle()
@@ -146,8 +148,8 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
   }
 
   /**
-  * @copydoc ParticleContainerInterface::deleteHaloParticles()
-  */
+   * @copydoc ParticleContainerInterface::deleteHaloParticles()
+   */
   void deleteHaloParticles() override {
     updateDirtyParticleReferences();
     const auto particlesListSpan = _particleList.particles();
@@ -607,19 +609,18 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
   }
 
  private:
-
   /**
    * Build a lookup from each particle's global vector slot to the cell that references it.
    * @pre Every particle pointer stored in a cell points into the current global particle vector.
    * @return A vector with one entry per global vector particle slot. Entry i points to the cell
    * that references the particle in slot i of the global particle vecotr, or is nullptr if no cell does.
    */
-  [[nodiscard]] std::vector<ParticleCellType *> buildParticleSlotToCellLookUp () {
+  [[nodiscard]] std::vector<ParticleCellType *> buildParticleSlotToCellLookUp() {
     // create a span of _particleList, a light weight view. This is not a full copy
     auto particlesListSpan = _particleList.particles();
     // create vector of size particleList
     std::vector<ParticleCellType *> particleSlotToCellLookUp(particlesListSpan.size(), nullptr);
-    //iterate over reference of LinkedCellsReferences object _cells
+    // iterate over reference of LinkedCellsReferences object _cells
     for (auto &cell : this->_cells) {
       // iterate over particle vector of each LinkedCellReferences cell
       for (const auto *particlePointer : cell._particles) {
