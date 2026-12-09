@@ -91,18 +91,18 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
   void addParticleImpl(const Particle_T &p) override {
     std::lock_guard guard(addParticleLock);
     updateDirtyParticleReferences();
-    std::vector<ParticleCellType *> previousCells;
+    std::vector<ParticleCellType *> particleSlotToCellLookUp;
     // An owned particle may already be outside the domain and still await collection.
     // The previous implementation may have led to an exception.
     // If an append moves leads to reallocation of the global particle vector, we will
     // reconnect the cells' pointers to the new addresses of the particles
     if (_particleList.willReallocateOnAppend() and not _particleList.particles().empty()) {
-      previousCells = buildParticleSlotToCellLookUp();
+      particleSlotToCellLookUp = buildParticleSlotToCellLookUp();
     }
     // append the particle to the end of the global particle vector, which may cause reallocation
     _particleList.push_back(p);
-    if (not previousCells.empty()) {
-      restoreCellReferences(previousCells);
+    if (not particleSlotToCellLookUp.empty()) {
+      restoreCellReferences(particleSlotToCellLookUp);
     }
     // This step builds the reference for the particle we are adding
     auto &stored = _particleList.particles().back();
@@ -145,30 +145,36 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
     CellBasedParticleContainer<ParticleCellType>::deleteAllParticles();
   }
 
-  // TODO: Needs better variable names, survivors instead of kept for better readability
   /**
-   * @copydoc ParticleContainerInterface::deleteHaloParticles()
-   */
+  * @copydoc ParticleContainerInterface::deleteHaloParticles()
+  */
   void deleteHaloParticles() override {
     updateDirtyParticleReferences();
-    const auto particles = _particleList.particles();
-    const auto firstHalo = std::ranges::find_if(particles, [](const auto &p) { return p.isHalo(); });
-    if (firstHalo != particles.end()) {
-      auto cells = buildParticleSlotToCellLookUp();
-      size_t kept = firstHalo - particles.begin();
-      for (size_t i = kept + 1; i < particles.size(); ++i) {
-        if (not particles[i].isHalo()) {
-          // Copy this survivor's cell pointer from slot i to the slot it will occupy after halo removal.
-          // kept++ uses the current destination slot, then advances kept for the next survivor.
-          cells[kept++] = cells[i];
+    const auto particlesListSpan = _particleList.particles();
+    const auto firstHalo = std::ranges::find_if(particlesListSpan, [](const auto &p) { return p.isHalo(); });
+
+    if (firstHalo != particlesListSpan.end()) {
+      auto particleSlotToCellLookUp = buildParticleSlotToCellLookUp();
+
+      // All particles before the first halo keep their slots. The first halo's
+      // slot is the first destination available to a later survivor.
+      size_t nextSurvivorSlot = firstHalo - particlesListSpan.begin();
+      for (size_t oldSlot = nextSurvivorSlot + 1; oldSlot < particlesListSpan.size(); ++oldSlot) {
+        if (not particlesListSpan[oldSlot].isHalo()) {
+          particleSlotToCellLookUp[nextSurvivorSlot++] = particleSlotToCellLookUp[oldSlot];
         }
       }
-      cells.resize(kept);
+
+      // The lookup now has one entry per survivor in its prefix. Erasing halos
+      // preserves that same order, so lookup slot i will still describe particle i.
+      particleSlotToCellLookUp.resize(nextSurvivorSlot);
       _particleList.clearHaloParticles();
-      restoreCellReferences(cells);
+      restoreCellReferences(particleSlotToCellLookUp);
       _particleList.markAsClean();
     }
-    // Also release halo-cell entries previously marked as dummy on a list-reuse iteration.
+
+    // A previous list-reuse update may have left dummy entries in halo cells,
+    // even when the particle vector contains no particles currently marked halo.
     _cellBlock.clearHaloCells();
   }
 
@@ -352,7 +358,7 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
     if (keepNeighborListsValid) {
       return LeavingParticleCollector::collectParticlesAndMarkNonOwnedAsDummy(*this);
     }
-
+    // path when Neighbor Lists get rebuilt
     const auto &boxMin = this->getBoxMin();
     const auto &boxMax = this->getBoxMax();
     std::vector<Particle_T> leaving;
@@ -361,7 +367,8 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
         leaving.push_back(p);
       }
     }
-    // Compact once, then assign all surviving owners to cells at their current positions.
+    // Removes halos, dummies and all leaving particles and moves the remaining particles to fill up the empty spaces.
+    // TODO: How does this effect a future SFC order
     _particleList.eraseIf([&](const auto &p) { return not p.isOwned() or utils::notInBox(p.getR(), boxMin, boxMax); });
     updateDirtyParticleReferences();
     return leaving;
