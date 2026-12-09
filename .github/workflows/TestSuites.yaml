@@ -228,7 +228,8 @@ jobs:
 
     name: Run tests ${{ matrix.config.name }} (${{ matrix.part }}/4)
     container:
-      image: autopas/${{ matrix.config.container }}
+      # TSan needs a host step before starting the Archer container.
+      image: ${{ matrix.config.tsan != 'ON' && format('autopas/{0}', matrix.config.container) || '' }}
       options: --entrypoint /bin/bash
 
     env:
@@ -253,7 +254,8 @@ jobs:
         run: tar -xzf build.tar.gz
 
       - name: Run tests
-        run: |
+        if: matrix.config.tsan != 'ON'
+        run: &ctest_script |
           cd build
           
           # --- CASE 1: Single-Site (Standard) ---
@@ -288,6 +290,31 @@ jobs:
              cd ../examples/md-flexible
              ctest --output-on-failure --build-config mdFlexTests
           fi
+
+      - name: Run tests with TSan
+        if: matrix.config.tsan == 'ON'
+        env:
+          ARCHER_IMAGE: autopas/${{ matrix.config.container }}
+          DISCOVERY_EXECUTABLE: ${{ matrix.config.site == 'singlesite' && 'build/tests/testAutopas/runTests' || 'build/applicationLibrary/mdLibMultiSiteTests' }}
+          CTEST_SCRIPT: *ctest_script
+        run: |
+          # Limit mmap entropy on this disposable VM so TSan can reserve its shadow memory.
+          mmap_bits=$(sysctl -n vm.mmap_rnd_bits)
+          echo "Host vm.mmap_rnd_bits=$mmap_bits"
+          if (( mmap_bits > 28 )); then
+            sudo sysctl -w vm.mmap_rnd_bits=28
+          fi
+
+          # CTest's generated files refer to absolute paths inside the build container.
+          build_workspace=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' build/CMakeCache.txt)
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:$build_workspace" --workdir "$build_workspace" \
+            --env TSAN_OPTIONS --env LSAN_OPTIONS --env DISCOVERY_EXECUTABLE --env CTEST_SCRIPT \
+            --entrypoint /bin/bash "$ARCHER_IMAGE" -eo pipefail -c '
+              echo "Checking TSan startup with $DISCOVERY_EXECUTABLE --gtest_list_tests"
+              "$DISCOVERY_EXECUTABLE" --gtest_list_tests > /dev/null
+              exec bash -eo pipefail -c "$CTEST_SCRIPT"
+            '
 
   macOSJob:
     runs-on: macos-latest

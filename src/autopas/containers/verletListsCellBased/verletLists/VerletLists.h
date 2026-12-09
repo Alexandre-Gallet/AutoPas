@@ -139,7 +139,7 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
     _pairListWasBuilt = false;
 
     // Depending on the traversal type, different neighbor lists are built. Mostly relevant for triwise interactions.
-    //TODO: Understand how the neighbor lists are build for the other traversals
+    // TODO: Understand how the neighbor lists are build for the other traversals
     switch (traversal->getTraversalType()) {
       case TraversalOption::vl_list_iteration: {
         this->updateNeighborLists(buildWithN3);
@@ -238,7 +238,8 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
         InteractionListGeneratorFunctor<Particle_T, typename VerletListHelpers<Particle_T>::CRSNeighborListPolicy>>(
         this->_linkedCells.getCellBlock().getCellsPerDimensionWithHalo(), f, this->getInteractionLength(),
         this->_linkedCells.getCellBlock().getCellLength(), dataLayout, useNewton3);
-    // computeInteractions is misleading this call only creates the neighbour lists TODO: Check whether this introduces unnecessary overhead
+    // computeInteractions is misleading this call only creates the neighbour lists TODO: Check whether this introduces
+    // unnecessary overhead
     this->_linkedCells.computeInteractions(&traversal);
 
     // Prefix-sum + copy:

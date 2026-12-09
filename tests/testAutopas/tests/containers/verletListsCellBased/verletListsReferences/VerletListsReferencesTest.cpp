@@ -119,11 +119,13 @@ void expectOwnedForces(MolecularBackend &container, const std::vector<Molecule> 
   for (const auto &p : reference) {
     if (not p.isOwned()) continue;
     SCOPED_TRACE(::testing::Message() << "owner " << p.getID());
-    // std::map.find() returns iterator pointing to sought after pair or an iterator pointing to end i.e. past the range of valid pairs
+    // std::map.find() returns iterator pointing to sought after pair or an iterator pointing to end i.e. past the range
+    // of valid pairs
     const auto it = measured.find(p.getID());
     // checks that find() worked and stops a later dereferencing of a missing entry
     ASSERT_NE(it, measured.end());
-    // checks that force vector is not zero. One non zero component is sufficient. This also implies that any test using expectedOwnedForces expects all particles to experience forces.
+    // checks that force vector is not zero. One non zero component is sufficient. This also implies that any test using
+    // expectedOwnedForces expects all particles to experience forces.
     EXPECT_NE(p.getF(), (std::array<double, 3>{}));
     for (size_t d = 0; d < 3; ++d) {
       // compares forces of the container to forces of the references. Accepts small numerical inaccuracies
@@ -132,7 +134,8 @@ void expectOwnedForces(MolecularBackend &container, const std::vector<Molecule> 
     // The entry has been matched and compared. Removing it lets the final check detect extra owners
     measured.erase(it);
   }
-  // checks that every owned particle in measured appeared in the owned particles of reference. Halo Particles are not considered.
+  // checks that every owned particle in measured appeared in the owned particles of reference. Halo Particles are not
+  // considered.
   EXPECT_TRUE(measured.empty());
 }
 }  // namespace
@@ -197,13 +200,14 @@ TEST_P(VerletListsReferencesTest, testBuildAndIterateTriwise) {
                       ::testing::UnorderedElementsAre(0ul, 1ul, 2ul));
         });
   }
-  // At both cell-size factors the particles lie on opposite sides of the cell boundary at x = 3.5 and the center particle lies directly on it.
-  // buildAndTraverse calls computeInteractions leading to the above functor calls
+  // At both cell-size factors the particles lie on opposite sides of the cell boundary at x = 3.5 and the center
+  // particle lies directly on it. buildAndTraverse calls computeInteractions leading to the above functor calls
   buildAndTraverse(functor, autopas::InteractionTypeOption::triwise, {{3.25, 3., 3.}, {3.75, 3., 3.}, {3.5, 3.5, 3.}});
 }
 
 TEST_P(VerletListsReferencesTest, testCutoffAndSkin) {
-  // create the container and the particles. The particles are at x = 2 and x = 3.1 because cutoff = 1 and skin = 0.2, while the y and z components are equal
+  // create the container and the particles. The particles are at x = 2 and x = 3.1 because cutoff = 1 and skin = 0.2,
+  // while the y and z components are equal
   MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam());
   container.addParticle({{2., 3., 3.}, {}, 10});
   container.addParticle({{2. + cutoff + skin / 2., 3., 3.}, {}, 20});
@@ -211,17 +215,18 @@ TEST_P(VerletListsReferencesTest, testCutoffAndSkin) {
   lj.setParticleProperties(24., .16);
   // Use vl_list_iteration to apply LJ to the stored neighbor pairs.
   autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, LJFunctorType<>> traversal(lj, dataLayout,
-                                                                                                  newton3);
+                                                                                                   newton3);
   // The neighbor list includes both directions at distance 1.1. The physical cutoff of 1.0 excludes the pair from LJ.
   // The rebuild uses an internal lc_c08 traversal to find neighbors within cutoff + skin.
   container.rebuildNeighborLists(&traversal);
-  // compare with implementation above. This decodes the built rows and compares them with our hand-written expectation. Both directed entries are expected.
-  // catches the edge case of empty lists, which would path the EXPECT_EQ assertion
+  // compare with implementation above. This decodes the built rows and compares them with our hand-written expectation.
+  // Both directed entries are expected. catches the edge case of empty lists, which would path the EXPECT_EQ assertion
   expectNeighborRows(container, {{10, {20}}, {20, {10}}});
   lj.initTraversal();
   container.computeInteractions(&traversal);
   lj.endTraversal(newton3);
-  // checks that all the particles in our container actually experienced no forces in the previously called force traversal
+  // checks that all the particles in our container actually experienced no forces in the previously called force
+  // traversal
   for (const auto &p : container) {
     EXPECT_EQ(p.getF(), (std::array<double, 3>{})) << "owner " << p.getID();
   }
@@ -441,8 +446,10 @@ TEST_P(VerletListsReferencesTest, testHaloOwnership) {
          autopas::LoadEstimatorOption::none, dataLayout, autopas::Newton3Option::disabled, interaction,
          autopas::VectorizationPatternOption::NA}};
     autopas::AutoTuner::TuningStrategiesListType strategies;
-    tuners->addAutoTuner(std::make_unique<autopas::AutoTuner>(strategies, configs, tunerInfo, rebuildFrequency, ""),
-                         interaction);
+    const auto *outputSuffix = interaction == pairwise ? "2B" : "3B";
+    tuners->addAutoTuner(
+        std::make_unique<autopas::AutoTuner>(strategies, configs, tunerInfo, rebuildFrequency, outputSuffix),
+        interaction);
   }
   autopas::LogicHandler<Molecule> handler(tuners, geometry, rebuildFrequency, "", tunerInfo.aosSortingThreshold,
                                           tunerInfo.soaSortingThreshold);
