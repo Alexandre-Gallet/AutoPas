@@ -24,7 +24,9 @@
 namespace autopas {
 
 //TODO: Move this choice into yaml letting the user of AutoPas decide which Sorting to use
-/** Physical ordering policy for the particle vector in VerletListsReferences. */
+/** Physical ordering policy for the particle vector in VerletListsReferences.
+ *  The random option is there only to test random permutations and to confirm via testing that the references stay valid
+ */
 enum class VerletParticleOrder {
   none,    ///< Keep the existing storage order.
   random,  ///< Request a random permutation.
@@ -64,7 +66,9 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
     this->_neighborListIsValid.store(false, std::memory_order_relaxed);
     if (_particleOrder == VerletParticleOrder::random) {
       std::vector<size_t> oldSlotForNewSlot(this->_linkedCells.getParticleSlotCount());
+      // fills the vector with increasing integers 0,1,2,...
       std::iota(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), size_t{0});
+      // rearranges the values as defined by _shuffleGenerator
       std::shuffle(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), _shuffleGenerator);
       this->_linkedCells.applyParticlePermutation(oldSlotForNewSlot);
     } else if (_particleOrder == VerletParticleOrder::morton) {

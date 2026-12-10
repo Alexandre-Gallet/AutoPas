@@ -97,22 +97,28 @@ class ParticleVector {
   [[nodiscard]] std::span<Particle_T> particles() { return _particleListImp; }
 
   /**
-   * Copy particles into the requested slot order and install the new vector.
-   * @param oldSlotForNewSlot A validated permutation of all current slot indices.
-   * @return The original particle storage. The caller keeps it alive to translate
-   * each cell pointer's old slot into the particle's new address.
+   * Copy the particles into the requested order and make the reordered vector the active storage.
+   * Existing cell pointers still point into the original vector. The caller must keep the returned
+   * vector alive until it has redirected those pointers to the corresponding particles in the active storage.
+   *
+   * @param oldSlotForNewSlot A validated permutation of all particle slots.
+   * New slot `i` receives a copy of the particle from old slot `oldSlotForNewSlot[i]`.
+   * @return The original vector, with its particles still at their original addresses.
    */
   [[nodiscard]] std::vector<Particle_T> reorderParticles(std::span<const size_t> oldSlotForNewSlot) {
     std::vector<Particle_T> reordered;
     reordered.reserve(_particleListImp.capacity());
+    // oldSlotForNewSlot[i] = n means that in the permutated vector the particle currently
+    // at _particleListImp[n] will be at position i
     for (const size_t oldSlot : oldSlotForNewSlot) {
       reordered.push_back(_particleListImp[oldSlot]);
     }
-    // exchanges storage location
+    // exchanges storage location, by exchanging the vector's buffer information in constant time (avoids the costly copy of a = tmp; b = a; a = tmp;)
     _particleListImp.swap(reordered);
+    // marks the references in need of repair.
     _dirty = true;
     _dirtyIndex = 0;
-    // returns original particle vector (after swap), in which the cells still point until we repair them
+    // returns original particle vector (after swap), into which the cells still point until we repair them
     return reordered;
   }
 
