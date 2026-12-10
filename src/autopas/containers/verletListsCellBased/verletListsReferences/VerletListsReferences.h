@@ -18,20 +18,11 @@
 #include "autopas/containers/linkedCells/SpatialBinGrid.h"
 #include "autopas/containers/verletListsCellBased/verletLists/VerletLists.h"
 #include "autopas/options/IteratorBehavior.h"
+#include "autopas/options/VerletParticleSorting.h"
 #include "autopas/utils/ExceptionHandler.h"
 #include "autopas/utils/Morton.h"
 
 namespace autopas {
-
-//TODO: Move this choice into yaml letting the user of AutoPas decide which Sorting to use
-/** Physical ordering policy for the particle vector in VerletListsReferences.
- *  The random option is there only to test random permutations and to confirm via testing that the references stay valid
- */
-enum class VerletParticleOrder {
-  none,    ///< Keep the existing storage order.
-  random,  ///< Request a random permutation.
-  morton   ///< Order particles by their 3D Morton keys.
-};
 
 /**
  * Verlet lists with a single particle vector and linked cells holding references into that vector.

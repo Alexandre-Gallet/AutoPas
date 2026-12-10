@@ -1,8 +1,16 @@
 # Local one-thread LJ + ATM benchmark based on 3BodyTestAlexandreThesis.yaml.
-container                            :  [VerletLists]
+container                            :  [VerletListsReferences]
+verlet-particle-order                :  none   # none, random, or morton
+morton-grid-mode                     :  domain # cell or domain
+morton-grid-level                    :  1 # in domain mode: 0 everything in one bin, can be useful for overhead measurements.
+                                          # Each next level splits the domain into 8 smaller pieces, each axis gets halved.
+                                          # This goes up to 21 levels (22 counting 0)
+                                          # in cell mode: You can group cells together with negative values in theory up to integer limit as max level.
+                                          # The limit where this is useful i.e. all particles are already grouped together will probably arrive much earlier.
+
 functor-3b                           :  axilrod-teller-muto
 traversal-3b                         :  [vl_list_iteration]
-newton3-3b                           :  [disabled]y
+newton3-3b                           :  [disabled]
 data-layout-3b                       :  [AoS]
 
 functor                              :  lj-hwy

@@ -6,7 +6,9 @@
 
 #pragma once
 
-#include "array"
+#include <array>
+
+#include "autopas/options/VerletParticleSorting.h"
 
 namespace autopas {
 /**
@@ -45,5 +47,7 @@ class LogicHandlerInfo {
    * This is currently used in rebuild frequency estimation for dynamic containers.
    */
   double deltaT{0};
+  /** Particle ordering for reference-backed Verlet lists. */
+  VerletParticleSorting verletParticleSorting{};
 };
 }  // namespace autopas

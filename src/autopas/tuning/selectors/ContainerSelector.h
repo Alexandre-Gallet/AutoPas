@@ -79,8 +79,10 @@ std::unique_ptr<ParticleContainerInterface<Particle_T>> ContainerSelector<Partic
       break;
     }
     case ContainerOption::verletListsReferences: {
+      const auto &sorting = containerInfo.verletParticleSorting;
       container = std::make_unique<VerletListsReferences<Particle_T>>(
-          boxMin, boxMax, cutoff, verletSkin, VerletListsReferences<Particle_T>::VerletSoA, cellSizeFactor);
+          boxMin, boxMax, cutoff, verletSkin, VerletListsReferences<Particle_T>::VerletSoA, cellSizeFactor,
+          sorting.order, sorting.gridLevel, sorting.gridMode);
       break;
     }
     case ContainerOption::verletListsCells: {

@@ -9,11 +9,13 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "MDFlexParser.h"
 #include "autopas/utils/ArrayUtils.h"
+#include "autopas/utils/Morton.h"
 #include "autopas/utils/WrapMPI.h"
 #include "autopas/utils/isSmartPointer.h"
 #include "src/ParticleSerializationTools.h"
@@ -205,6 +207,32 @@ MDFlexConfig::MDFlexConfig(int argc, char **argv) {
   initializeObjects();
 }
 
+autopas::VerletParticleSorting MDFlexConfig::getVerletParticleSorting() const {
+  autopas::VerletParticleSorting sorting;
+  if (verletParticleOrder.value == "morton") {
+    sorting.order = autopas::VerletParticleOrder::morton;
+  } else if (verletParticleOrder.value == "random") {
+    sorting.order = autopas::VerletParticleOrder::random;
+  } else if (verletParticleOrder.value != "none") {
+    throw std::invalid_argument("Unknown verlet-particle-order '" + verletParticleOrder.value +
+                                "'. Expected none, random, or morton.");
+  }
+  if (mortonGridMode.value == "domain") {
+    sorting.gridMode = autopas::SpatialBinGridMode::domainRelative;
+    if (mortonGridLevel.value < 0) {
+      throw std::invalid_argument("morton-grid-level must be nonnegative for morton-grid-mode: domain.");
+    }
+  } else if (mortonGridMode.value != "cell") {
+    throw std::invalid_argument("Unknown morton-grid-mode '" + mortonGridMode.value + "'. Expected cell or domain.");
+  }
+  if (mortonGridLevel.value > static_cast<int>(autopas::utils::mortonBitsPerAxis)) {
+    throw std::invalid_argument("morton-grid-level exceeds the Morton coordinate limit of " +
+                                std::to_string(autopas::utils::mortonBitsPerAxis) + ".");
+  }
+  sorting.gridLevel = mortonGridLevel.value;
+  return sorting;
+}
+
 std::string MDFlexConfig::to_string() const {
   using namespace std;
   using autopas::utils::ArrayUtils::operator<<;
@@ -235,6 +263,11 @@ std::string MDFlexConfig::to_string() const {
   printOption(fastParticlesThrow);
 #endif
   printOption(verletRebuildFrequency);
+  if (containerOptions.value.count(autopas::ContainerOption::verletListsReferences)) {
+    printOption(verletParticleOrder);
+    printOption(mortonGridMode);
+    printOption(mortonGridLevel);
+  }
   printOption(verletSkinRadius);
   const auto passedContainerOptionsStr = autopas::utils::ArrayUtils::to_string(containerOptions.value);
   if (passedContainerOptionsStr.find("luster") != std::string::npos) {

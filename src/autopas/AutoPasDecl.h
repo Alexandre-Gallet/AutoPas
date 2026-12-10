@@ -646,6 +646,11 @@ class AutoPas {
    */
   void setVerletSkin(double verletSkin) { _logicHandlerInfo.verletSkin = verletSkin; }
 
+  /** Set the physical particle order and Morton grid used by VerletListsReferences before init(). */
+  void setVerletParticleSorting(const VerletParticleSorting &sorting) {
+    _logicHandlerInfo.verletParticleSorting = sorting;
+  }
+
   /**
    * Set time step of the simulation.
    * This is currently used for estimating the rebuild frequency.

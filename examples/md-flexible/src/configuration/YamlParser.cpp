@@ -5,6 +5,8 @@
  */
 #include "YamlParser.h"
 
+#include <stdexcept>
+
 #include "autopas/options/TuningMetricOption.h"
 
 std::string MDFlexParser::YamlParser::parseSequenceOneElementExpected(const YAML::Node &node, const std::string &errMsg,
@@ -643,6 +645,18 @@ bool MDFlexParser::YamlParser::parseYamlFile(MDFlexConfig &config) {
         description = config.verletSkinRadius.description;
 
         config.verletSkinRadius.value = node[key].as<double>();
+      } else if (key == config.verletParticleOrder.name) {
+        expected = "none, random, or morton";
+        description = config.verletParticleOrder.description;
+        config.verletParticleOrder.value = node[key].as<std::string>();
+      } else if (key == config.mortonGridMode.name) {
+        expected = "cell or domain";
+        description = config.mortonGridMode.description;
+        config.mortonGridMode.value = node[key].as<std::string>();
+      } else if (key == config.mortonGridLevel.name) {
+        expected = "Integer Morton grid level.";
+        description = config.mortonGridLevel.description;
+        config.mortonGridLevel.value = node[key].as<int>();
       } else if (key == config.fastParticlesThrow.name) {
         expected = "Boolean Value";
         description = config.fastParticlesThrow.description;
@@ -960,6 +974,12 @@ bool MDFlexParser::YamlParser::parseYamlFile(MDFlexConfig &config) {
     }
   }
 
+  // Validate the combined settings after reading all keys, independent of their order in the YAML file.
+  try {
+    static_cast<void>(config.getVerletParticleSorting());
+  } catch (const std::invalid_argument &e) {
+    errors.emplace_back(e.what());
+  }
   if (!errors.empty()) {
     for (std::string &err : errors) {
       std::cerr << err << std::endl << std::endl;

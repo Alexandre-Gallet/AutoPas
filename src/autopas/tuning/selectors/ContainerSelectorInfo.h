@@ -9,6 +9,7 @@
 #include <memory>
 
 #include "autopas/options/LoadEstimatorOption.h"
+#include "autopas/options/VerletParticleSorting.h"
 
 namespace autopas {
 /**
@@ -45,11 +46,13 @@ class ContainerSelectorInfo {
    * @param soaSortingThresholdFallback Number of particles in two SoA buffers from which SoA sorting should be
    * performed, used to seed newly generated containers until they are overwritten with a benchmarked threshold.
    * @param loadEstimator load estimation algorithm for balanced traversals.
+   * @param verletParticleSorting Physical particle ordering used by VerletListsReferences.
    */
   explicit ContainerSelectorInfo(const std::array<double, 3> &boxMin, const std::array<double, 3> &boxMax,
                                  double cutoff, double cellSizeFactor, double verletSkin,
                                  unsigned int verletClusterSize, size_t aosSortingThresholdFallback,
-                                 size_t soaSortingThresholdFallback, LoadEstimatorOption loadEstimator)
+                                 size_t soaSortingThresholdFallback, LoadEstimatorOption loadEstimator,
+                                 VerletParticleSorting verletParticleSorting = {})
       : boxMin(boxMin),
         boxMax(boxMax),
         cutoff(cutoff),
@@ -58,7 +61,8 @@ class ContainerSelectorInfo {
         verletClusterSize(verletClusterSize),
         aosSortingThresholdFallback(aosSortingThresholdFallback),
         soaSortingThresholdFallback(soaSortingThresholdFallback),
-        loadEstimator(loadEstimator) {}
+        loadEstimator(loadEstimator),
+        verletParticleSorting(verletParticleSorting) {}
 
   /**
    * Equality between ContainerSelectorInfo
@@ -69,7 +73,8 @@ class ContainerSelectorInfo {
     return cellSizeFactor == other.cellSizeFactor and verletSkin == other.verletSkin and
            verletClusterSize == other.verletClusterSize and
            aosSortingThresholdFallback == other.aosSortingThresholdFallback and
-           soaSortingThresholdFallback == other.soaSortingThresholdFallback and loadEstimator == other.loadEstimator;
+           soaSortingThresholdFallback == other.soaSortingThresholdFallback and loadEstimator == other.loadEstimator and
+           verletParticleSorting == other.verletParticleSorting;
   }
 
   /**
@@ -82,16 +87,16 @@ class ContainerSelectorInfo {
   /**
    * Comparison operator for ContainerSelectorInfo objects.
    * Configurations are compared member wise in the order: cellSizeFactor, verletSkin, verletClusterSize,
-   * aosSortingThresholdFallback, soaSortingThresholdFallback, loadEstimator
+   * aosSortingThresholdFallback, soaSortingThresholdFallback, loadEstimator, verletParticleSorting
    *
    * @param other
    * @return
    */
   bool operator<(const ContainerSelectorInfo &other) {
     return std::tie(cellSizeFactor, verletSkin, verletClusterSize, aosSortingThresholdFallback,
-                    soaSortingThresholdFallback, loadEstimator) <
+                    soaSortingThresholdFallback, loadEstimator, verletParticleSorting) <
            std::tie(other.cellSizeFactor, other.verletSkin, other.verletClusterSize, other.aosSortingThresholdFallback,
-                    other.soaSortingThresholdFallback, other.loadEstimator);
+                    other.soaSortingThresholdFallback, other.loadEstimator, other.verletParticleSorting);
   }
 
   /**
@@ -135,6 +140,8 @@ class ContainerSelectorInfo {
    * Load estimator for balanced sliced traversals.
    */
   LoadEstimatorOption loadEstimator;
+  /** Physical particle ordering used when generating a reference-backed Verlet container. */
+  VerletParticleSorting verletParticleSorting{};
 };
 
 }  // namespace autopas

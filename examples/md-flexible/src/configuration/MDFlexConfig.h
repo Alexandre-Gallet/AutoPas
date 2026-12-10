@@ -23,6 +23,7 @@
 #include "autopas/options/TuningMetricOption.h"
 #include "autopas/options/TuningStrategyOption.h"
 #include "autopas/options/VectorizationPatternOption.h"
+#include "autopas/options/VerletParticleSorting.h"
 #include "autopas/utils/Math.h"
 #include "autopas/utils/NumberSet.h"
 #include "src/TypeDefinitions.h"
@@ -120,6 +121,9 @@ class MDFlexConfig {
    * @return
    */
   [[nodiscard]] std::string to_string() const;
+
+  /** Resolve the YAML particle-order and grid settings for AutoPas. Throws on unsupported values. */
+  [[nodiscard]] autopas::VerletParticleSorting getVerletParticleSorting() const;
 
   /**
    * Checks parsed Objects and determines the necessary size of the simulation box.
@@ -479,6 +483,17 @@ class MDFlexConfig {
    */
   MDFlexOption<unsigned int, __LINE__> verletRebuildFrequency{
       15, "verlet-rebuild-frequency", true, "Number of iterations after which containers are rebuilt."};
+  /** Physical ordering of the global particle vector at a rebuild. */
+  MDFlexOption<std::string, __LINE__> verletParticleOrder{
+      "none", "verlet-particle-order", true,
+      "Physical particle order for VerletListsReferences: none, random, or morton."};
+  /** Geometry used for Morton bins at level zero. */
+  MDFlexOption<std::string, __LINE__> mortonGridMode{
+      "cell", "morton-grid-mode", true,
+      "Morton binning relative to each linked cell (cell) or the halo-inclusive box (domain)."};
+  /** Each increment halves bin lengths along all axes. */
+  MDFlexOption<int, __LINE__> mortonGridLevel{0, "morton-grid-level", true,
+                                              "Morton grid level. Negative levels group linked cells in cell mode."};
   /**
    * fastParticlesThrow
    */

@@ -8,11 +8,70 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <stdexcept>
+#include <vector>
+
+#include "autopas/AutoPas.h"
 #include "commonTypedefs.h"
 #include "src/configuration/YamlParser.h"
 #include "src/domainDecomposition/LoadBalancerOption.h"
 
 using MDFlexParser::YamlParser::parseSequenceOneElementExpected;
+
+TEST_F(YamlParserTest, verletParticleSortingDefaultsAndLevelLimits) {
+  MDFlexConfig config;
+  const auto defaults = config.getVerletParticleSorting();
+  EXPECT_EQ(defaults.order, autopas::VerletParticleOrder::none);
+  EXPECT_EQ(defaults.gridMode, autopas::SpatialBinGridMode::cellRelative);
+  EXPECT_EQ(defaults.gridLevel, 0);
+
+  config.verletParticleOrder.value = "random";
+  config.mortonGridLevel.value = -1;
+  const auto cell = config.getVerletParticleSorting();
+  EXPECT_EQ(cell.order, autopas::VerletParticleOrder::random);
+  EXPECT_EQ(cell.gridLevel, -1);
+
+  config.verletParticleOrder.value = "morton";
+  config.mortonGridMode.value = "domain";
+  EXPECT_THROW(static_cast<void>(config.getVerletParticleSorting()), std::invalid_argument);
+  config.mortonGridLevel.value = 21;
+  EXPECT_EQ(config.getVerletParticleSorting().gridLevel, 21);
+  config.mortonGridLevel.value = 22;
+  EXPECT_THROW(static_cast<void>(config.getVerletParticleSorting()), std::invalid_argument);
+}
+
+TEST_F(YamlParserTest, verletParticleSortingReachesMortonRebuild) {
+  MDFlexConfig config;
+  config.yamlFilename.value = std::string(YAMLDIRECTORY) + "mortonOrdering.yaml";
+  ASSERT_TRUE(MDFlexParser::YamlParser::parseYamlFile(config));
+
+  autopas::AutoPas<Molecule> autoPas;
+  constexpr auto triwise = autopas::InteractionTypeOption::triwise;
+  autoPas.setAllowedInteractionTypeOptions({triwise});
+  autoPas.setAllowedContainers(config.containerOptions.value);
+  autoPas.setAllowedTraversals({autopas::TraversalOption::vl_list_iteration}, triwise);
+  autoPas.setAllowedDataLayouts({autopas::DataLayoutOption::aos}, triwise);
+  autoPas.setAllowedNewton3Options({autopas::Newton3Option::disabled}, triwise);
+  autoPas.setBoxMin({1., 1., 1.});
+  autoPas.setBoxMax({6., 6., 6.});
+  autoPas.setCutoff(1.);
+  autoPas.setVerletSkin(.2);
+  autoPas.setVerletParticleSorting(config.getVerletParticleSorting());
+  autoPas.init();
+
+  autoPas.addParticle({{4.5, 2., 2.}, {}, 30});
+  autoPas.addParticle({{3., 2., 2.}, {}, 20});
+  autoPas.addHaloParticle({{.8, 2., 2.}, {}, 40});
+  autoPas.addParticle({{1.5, 2., 2.}, {}, 10});
+  ATMFunctorType<> atm(1.);
+  atm.setParticleProperties(.073);
+  autoPas.computeInteractions(&atm);
+
+  // Only 30 lies above the domain bin face at x = 3.5. The other three retain their insertion order.
+  std::vector<unsigned long> ids;
+  autoPas.forEach([&](const auto &p) { ids.push_back(p.getID()); }, autopas::IteratorBehavior::ownedOrHaloOrDummy);
+  EXPECT_EQ(ids, (std::vector<unsigned long>{20, 40, 10, 30}));
+}
 
 /**
  * A scalar node holding a single value is returned unchanged.

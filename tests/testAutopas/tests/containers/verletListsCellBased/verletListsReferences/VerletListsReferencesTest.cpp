@@ -23,6 +23,7 @@
 #include "autopas/containers/verletListsCellBased/verletLists/VerletLists.h"
 #include "autopas/containers/verletListsCellBased/verletLists/traversals/VLListIterationTraversal.h"
 #include "autopas/containers/verletListsCellBased/verletListsReferences/VerletListsReferences.h"
+#include "autopas/options/VerletParticleSorting.h"
 #include "autopas/tuning/selectors/ContainerSelector.h"
 #include "autopas/tuning/selectors/TraversalSelector.h"
 #include "autopas/utils/StaticContainerSelector.h"
@@ -39,19 +40,22 @@ using Backend = autopas::VerletListsReferences<ParticleFP64>;
 using PairTraversal = autopas::VLListIterationTraversal<Backend::ParticleCellType, MPairwiseFunctor>;
 using MolecularBackend = autopas::VerletListsReferences<Molecule>;
 using NeighborRows = std::map<unsigned long, std::multiset<unsigned long>>;
+using autopas::SpatialBinGridMode;
 using autopas::VerletParticleOrder;
 
 struct ForceOrderCase {
-  VerletParticleOrder order;
-  int mortonGridLevel;
+  autopas::VerletParticleSorting sorting;
   const char *description;
 };
 
-constexpr std::array<ForceOrderCase, 4> forceOrderCases{{
-    {VerletParticleOrder::none, 0, "particle order = none"},
-    {VerletParticleOrder::random, 0, "particle order = random"},
-    {VerletParticleOrder::morton, 0, "particle order = Morton, level 0"},
-    {VerletParticleOrder::morton, 1, "particle order = Morton, level +1"},
+constexpr std::array<ForceOrderCase, 7> forceOrderCases{{
+    {{VerletParticleOrder::none}, "particle order = none"},
+    {{VerletParticleOrder::random}, "particle order = random"},
+    {{VerletParticleOrder::morton, SpatialBinGridMode::cellRelative, 0}, "Morton, cell level 0"},
+    {{VerletParticleOrder::morton, SpatialBinGridMode::cellRelative, 1}, "Morton, cell level 1"},
+    {{VerletParticleOrder::morton, SpatialBinGridMode::domainRelative, 1}, "Morton, domain level 1"},
+    {{VerletParticleOrder::morton, SpatialBinGridMode::domainRelative, 2}, "Morton, domain level 2"},
+    {{VerletParticleOrder::morton, SpatialBinGridMode::domainRelative, 3}, "Morton, domain level 3"},
 }};
 
 // A seeded shuffle may leave a particle in its original slot on these small fixtures.
@@ -617,13 +621,13 @@ TEST_P(VerletListsReferencesTest, testHaloOwnership) {
 }
 
 TEST_P(VerletListsReferencesTest, testLJForces) {
-  for (const auto &[order, mortonGridLevel, description] : forceOrderCases) {
+  for (const auto &[sorting, description] : forceOrderCases) {
     SCOPED_TRACE(description);
     // All three pairwise distances are below the cutoff, and the particles start with zero force. The {} between the position and ID initializes the velocity.
     // The particle’s force starts at zero through its own initialization.
-    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order,
-                               mortonGridLevel);
-    // ID 30 is inserted last and has the smallest Morton key at both grid levels and cell-size factors.
+    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), sorting.order,
+                               sorting.gridLevel, sorting.gridMode);
+    // ID 30 is inserted last and has the smallest Morton key at every tested level and cell-size factor.
     std::vector<Molecule> reference{{{3.8, 3.2, 3.1}, {}, 10}, {{3.5, 3.6, 3.4}, {}, 20}, {{3.2, 3., 3.}, {}, 30}};
     // copies all particles into the container. The container owns separate copies of the particles
     for (const auto &p : reference) container.addParticle(p);
@@ -633,7 +637,7 @@ TEST_P(VerletListsReferencesTest, testLJForces) {
     // create the Traversal object
     autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, LJFunctorType<>> traversal(lj, dataLayout, newton3);
     // rebuild the neighborLists. Each row should contain the other two particles. With Newton3 disabled, the three rows give six directed interactions.
-    ASSERT_NO_FATAL_FAILURE(rebuildForForceTest(container, traversal, order));
+    ASSERT_NO_FATAL_FAILURE(rebuildForForceTest(container, traversal, sorting.order));
 
     // initialize lj functor and compute the actual interactions via the container
     lj.initTraversal();
@@ -656,13 +660,18 @@ TEST_P(VerletListsReferencesTest, testLJForces) {
 }
 
 TEST_P(VerletListsReferencesTest, testATMForces) {
-  for (const auto &[order, mortonGridLevel, description] : forceOrderCases) {
+  constexpr std::array<std::array<unsigned long, 4>, 3> expectedDomainOrders{{
+      {30, 20, 40, 10},  // At level 1 only ID 10 lies above the y midpoint.
+      {40, 30, 20, 10},  // At level 2 halo ID 40 occupies a lower x bin than the owners.
+      {40, 20, 30, 10},  // At level 3 ID 20 occupies a lower z bin than ID 30.
+  }};
+  for (const auto &[sorting, description] : forceOrderCases) {
     SCOPED_TRACE(description);
     // create the container and the particles. All particles, including the halo particle are within the cutoff distance of each other
-    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), order,
-                               mortonGridLevel);
-    std::vector<Molecule> reference{{{1.12, 3.1, 3.1}, {}, 30},  {{1.47, 3.52, 3.21}, {}, 10},
-                                    {{1.25, 3.05, 3.67}, {}, 20}, {{.9, 3.31, 3.29}, {}, 40}};
+    MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), sorting.order,
+                               sorting.gridLevel, sorting.gridMode);
+    std::vector<Molecule> reference{{{1.7, 3.1, 2.7}, {}, 30}, {{1.8, 3.6, 2.4}, {}, 10},
+                                    {{1.7, 3., 2.1}, {}, 20},  {{.95, 3.3, 2.45}, {}, 40}};
     // set the last particle as a halo particle
     reference.back().setOwnershipState(autopas::OwnershipState::halo);
     // copies all particles into the container. The container owns separate copies of the particles
@@ -681,7 +690,11 @@ TEST_P(VerletListsReferencesTest, testATMForces) {
     autopas::VLListIterationTraversal<MolecularBackend::ParticleCellType, ATMFunctorType<>> traversal(atm, dataLayout,
                                                                                                       newton3);
     // rebuild the neighborLists. Each row should contain the other three particles. With Newton3 disabled, the four rows each with 3 neighbors so 12 neighbor entries
-    ASSERT_NO_FATAL_FAILURE(rebuildForForceTest(container, traversal, order));
+    ASSERT_NO_FATAL_FAILURE(rebuildForForceTest(container, traversal, sorting.order));
+    if (sorting.order == VerletParticleOrder::morton and sorting.gridMode == SpatialBinGridMode::domainRelative) {
+      const auto &expectedOrder = expectedDomainOrders.at(sorting.gridLevel - 1);
+      EXPECT_THAT(physicalOrder(container), ::testing::ElementsAreArray(expectedOrder));
+    }
     // initialize atm functor and compute the actual interactions via the container
     atm.initTraversal();
     // we only have 9 atm calls because the halo particle is skipped as a center.

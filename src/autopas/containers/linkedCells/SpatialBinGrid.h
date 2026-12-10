@@ -12,17 +12,10 @@
 #include <limits>
 
 #include "autopas/containers/CellBlock3D.h"
+#include "autopas/options/VerletParticleSorting.h"
 #include "autopas/utils/ExceptionHandler.h"
 
-namespace autopas {
-
-/** Geometry subdivided to obtain integer bin coordinates. */
-enum class SpatialBinGridMode {
-  cellRelative,   ///< Level zero uses one bin per linked cell.
-  domainRelative  ///< Level zero uses one bin for the entire local box including its halos.
-};
-
-namespace internal {
+namespace autopas::internal {
 
 /**
  * Map positions to integer bin coordinates relative to the linked cells or the entire halo-inclusive box.
@@ -117,5 +110,4 @@ class SpatialBinGrid {
   std::array<double, 3> _domainBinsPerUnitLength{};
 };
 
-}  // namespace internal
-}  // namespace autopas
+}  // namespace autopas::internal
