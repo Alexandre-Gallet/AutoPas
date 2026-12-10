@@ -51,15 +51,17 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
    * @param buildVerletListType Data layout for neighbor-list construction.
    * @param cellSizeFactor Cell size relative to the interaction length.
    * @param particleOrder Physical ordering policy for the particle vector.
-   * @param mortonGridLevel Morton bin resolution relative to the linked cells. Zero uses one bin per cell.
+   * @param mortonGridLevel Morton bin resolution. Each level above zero halves the bin lengths along all axes.
+   * @param mortonGridMode At level zero, use one bin per linked cell or one bin for the entire halo-inclusive box.
    */
   VerletListsReferences(const std::array<double, 3> &boxMin, const std::array<double, 3> &boxMax, double cutoff,
                         double skin, typename Base::BuildVerletListType buildVerletListType = Base::VerletSoA,
                         double cellSizeFactor = 1.0, VerletParticleOrder particleOrder = VerletParticleOrder::none,
-                        int mortonGridLevel = 0)
+                        int mortonGridLevel = 0, SpatialBinGridMode mortonGridMode = SpatialBinGridMode::cellRelative)
       : Base(boxMin, boxMax, cutoff, skin, buildVerletListType, cellSizeFactor),
         _particleOrder(particleOrder),
-        _mortonGridLevel(mortonGridLevel) {}
+        _mortonGridLevel(mortonGridLevel),
+        _mortonGridMode(mortonGridMode) {}
 
   /** Apply the selected storage order and repair cell references before assigning Verlet indices. */
   void rebuildNeighborLists(TraversalInterface *traversal) override {
@@ -97,7 +99,8 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
  private:
   /** @return Old slot indices in Morton order, followed by dummy slots in their original order. */
   [[nodiscard]] std::vector<size_t> buildMortonPermutation() {
-    const internal::SpatialBinGrid grid{this->_linkedCells.getCellBlock(), _mortonGridLevel, utils::mortonBitsPerAxis};
+    const internal::SpatialBinGrid grid{this->_linkedCells.getCellBlock(), _mortonGridLevel, utils::mortonBitsPerAxis,
+                                        _mortonGridMode};
     std::vector<std::pair<std::uint64_t, size_t>> keyedSlots;
     keyedSlots.reserve(this->_linkedCells.getParticleSlotCount());
     // Visiting all ownership states walks the owning vector in physical slot order.
@@ -130,6 +133,8 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
   const VerletParticleOrder _particleOrder;
   /** Bin resolution for Morton ordering. */
   const int _mortonGridLevel;
+  /** Geometry subdivided to obtain the Morton bin coordinates. */
+  const SpatialBinGridMode _mortonGridMode;
 
   /** Seed once per container so successive rebuilds follow a reproducible sequence of shuffles. */
   std::minstd_rand _shuffleGenerator{42};

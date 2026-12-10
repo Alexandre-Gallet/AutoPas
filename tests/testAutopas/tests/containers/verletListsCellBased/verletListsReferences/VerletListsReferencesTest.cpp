@@ -278,6 +278,27 @@ TEST_P(VerletListsReferencesTest, mortonRebuildOrdersPhysicalSlotsAtCellAndSubce
   EXPECT_THAT(physicalOrder(subcellLevel), ::testing::ElementsAre(10ul, 30ul, 20ul, 40ul, 60ul, 50ul));
 }
 
+TEST_P(VerletListsReferencesTest, mortonRebuildUsesSelectedBinGrid) {
+  Backend cellGrid(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam(), VerletParticleOrder::morton, 1,
+                   autopas::SpatialBinGridMode::cellRelative);
+  Backend domainGrid(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam(), VerletParticleOrder::morton, 1,
+                     autopas::SpatialBinGridMode::domainRelative);
+  MPairwiseFunctor functor;
+  PairTraversal traversal(functor, dataLayout, newton3);
+  for (auto *container : {&cellGrid, &domainGrid}) {
+    container->addParticle({{4.5, 2., 2.}, {}, 30});
+    container->addParticle({{3., 2., 2.}, {}, 20});
+    container->addHaloParticle({{.8, 2., 2.}, {}, 40, autopas::OwnershipState::halo});
+    container->addParticle({{1.5, 2., 2.}, {}, 10});
+    container->rebuildNeighborLists(&traversal);
+  }
+
+  // The cell-relative bins distinguish all four x positions at both tested cell-size factors.
+  EXPECT_THAT(physicalOrder(cellGrid), ::testing::ElementsAre(40ul, 10ul, 20ul, 30ul));
+  // The halo-inclusive box splits at x = 3.5. IDs 20, 40 and 10 share a bin and keep their insertion order.
+  EXPECT_THAT(physicalOrder(domainGrid), ::testing::ElementsAre(20ul, 40ul, 10ul, 30ul));
+}
+
 TEST_P(VerletListsReferencesTest, randomRebuildChangesPhysicalOrderAndPreservesNeighborRows) {
   Backend baseline(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam());
   Backend shuffled(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam(), autopas::VerletParticleOrder::random);
