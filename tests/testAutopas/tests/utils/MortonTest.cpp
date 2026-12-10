@@ -42,6 +42,7 @@ TEST(MortonTest, encodesHighestCoordinateBitOnEachAxis) {
 }
 
 namespace {
+using autopas::SpatialBinGridMode;
 using autopas::internal::SpatialBinGrid;
 using autopas::utils::mortonBitsPerAxis;
 using Bin = std::array<std::uint32_t, 3>;
@@ -93,4 +94,42 @@ TEST(MortonTest, checksResolutionAgainstTheHaloInclusiveGrid) {
 
   const SpatialBinGrid coarsest{geometry.block, std::numeric_limits<int>::min(), mortonBitsPerAxis};
   EXPECT_EQ(coarsest.getBinCoordinates(lastPosition), (Bin{0, 0, 0}));
+}
+
+TEST(MortonTest, domainBinSpansAnInteriorLinkedCellFace) {
+  std::vector<TestCellBlock::Cell> cells;
+  autopas::internal::CellBlock3D<TestCellBlock::Cell> block{cells, {0., 0., 0.}, {3., 3., 3.}, 1.};
+  const SpatialBinGrid grid{block, 2, mortonBitsPerAxis, SpatialBinGridMode::domainRelative};
+
+  // The halo box spans [-1, 4] on each axis. Bin 1 spans [0.25, 1.5), across the linked-cell face at x = 1.
+  const std::array<double, 3> left{0.875, 2., 0.125}, right{1.125, 2., 0.125};
+  ASSERT_NE(block.get3DIndexOfPosition(left)[0], block.get3DIndexOfPosition(right)[0]);
+  EXPECT_EQ(grid.getBinCoordinates(left), (Bin{1, 2, 0}));
+  EXPECT_EQ(grid.getBinCoordinates(right), (Bin{1, 2, 0}));
+}
+
+TEST(MortonTest, domainGridDistinguishesParticlesWithinTheHalo) {
+  TestCellBlock geometry;
+  const SpatialBinGrid grid{geometry.block, 3, mortonBitsPerAxis, SpatialBinGridMode::domainRelative};
+
+  // The halo box spans [-2, 2] x [0.75, 5.75] x [3, 7]. The owned box starts at x = -1.
+  EXPECT_EQ(grid.getBinCoordinates({-1.75, 3.25, 4.25}), (Bin{0, 4, 2}));
+  EXPECT_EQ(grid.getBinCoordinates({-1.25, 3.25, 4.25}), (Bin{1, 4, 2}));
+  EXPECT_EQ(grid.getBinCoordinates({1.75, 3.25, 4.25}), (Bin{7, 4, 2}));
+  EXPECT_EQ(grid.getBinCoordinates(geometry.block.getHaloBoxMin()), (Bin{0, 0, 0}));
+  EXPECT_EQ(grid.getBinCoordinates(geometry.block.getHaloBoxMax()), (Bin{7, 7, 7}));
+}
+
+TEST(MortonTest, domainLevelsUseTheFullMortonCoordinateRange) {
+  TestCellBlock geometry;
+  constexpr auto mode = SpatialBinGridMode::domainRelative;
+  const SpatialBinGrid root{geometry.block, 0, mortonBitsPerAxis, mode};
+  EXPECT_EQ(root.getBinCoordinates(geometry.block.getHaloBoxMax()), (Bin{0, 0, 0}));
+
+  const SpatialBinGrid finest{geometry.block, 21, mortonBitsPerAxis, mode};
+  EXPECT_EQ(finest.getBinCoordinates(geometry.block.getHaloBoxMax()), (Bin{2097151, 2097151, 2097151}));
+  EXPECT_THROW((SpatialBinGrid{geometry.block, -1, mortonBitsPerAxis, mode}),
+               autopas::utils::ExceptionHandler::AutoPasException);
+  EXPECT_THROW((SpatialBinGrid{geometry.block, 22, mortonBitsPerAxis, mode}),
+               autopas::utils::ExceptionHandler::AutoPasException);
 }
