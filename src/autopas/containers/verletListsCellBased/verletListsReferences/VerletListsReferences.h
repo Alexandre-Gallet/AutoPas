@@ -109,12 +109,15 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
             const auto [x, y, z] = grid.getBinCoordinates(particle.getR());
             key = utils::mortonEncode3D(x, y, z);
           }
+          // key =: morton index; value =: oldSlot i.e. index in global particle vector
           keyedSlots.emplace_back(key, keyedSlots.size());
         },
         IteratorBehavior::ownedOrHaloOrDummy);
 
     // Pairs compare by key first and then by old slot, preserving the physical order within each bin.
+    // TODO: This can probably be accelerated with Radix sort
     std::sort(keyedSlots.begin(), keyedSlots.end());
+    // this encodes the permutation and is returned so that applyPermutation can move the particles in memory
     std::vector<size_t> oldSlotForNewSlot;
     oldSlotForNewSlot.reserve(keyedSlots.size());
     for (const auto &[key, oldSlot] : keyedSlots) {
