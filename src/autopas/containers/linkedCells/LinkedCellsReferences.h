@@ -211,18 +211,25 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
   [[nodiscard]] size_t getParticleSlotCount() const { return _particleList.totalSize(); }
 
   /**
-   * Reorder the owning vector and redirect each cell entry to the same particle in its new slot.
-   * @param oldSlotForNewSlot Entry i gives the old slot of the particle that will occupy new slot i.
-   * @pre Call during exclusive storage maintenance, with any Verlet lists that use particle addresses invalidated.
-   */
+  * Reorder the owning particle vector and repair each cell pointer in place,
+  * preserving the order of particle entries within each cell.
+  *
+  * @param oldSlotForNewSlot Old slot indices listed in the desired new order.
+  *        For example, {2, 0, 1} reorders [A, B, C] to [C, A, B].
+  *        Each current slot index must occur exactly once.
+  * @pre The caller has exclusive access to the particle storage and cell pointers.
+  * @pre Any Verlet lists that depend on the current particle layout have been marked invalid.
+  */
   void applyParticlePermutation(std::span<const size_t> oldSlotForNewSlot) {
     const size_t count = _particleList.particles().size();
+    // check that the permutation has a valid count
     if (oldSlotForNewSlot.size() != count) {
       utils::ExceptionHandler::exception("Particle permutation has {} entries for {} slots.", oldSlotForNewSlot.size(),
                                          count);
       return;
     }
-    // count is outside the range of valid slots, so it marks an old slot we have not seen yet.
+    // count is outside the range of valid slots (off by one)
+    // A value of count means this old slot has not yet been assigned a new slot
     std::vector<size_t> newSlotForOldSlot(count, count);
     for (size_t newSlot = 0; newSlot < count; ++newSlot) {
       const size_t oldSlot = oldSlotForNewSlot[newSlot];
@@ -230,18 +237,23 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
         utils::ExceptionHandler::exception("Particle permutation contains an invalid or repeated slot {}.", oldSlot);
         return;
       }
+      // this is the inverse look up which we need to fix the cell pointers
       newSlotForOldSlot[oldSlot] = newSlot;
     }
 
     updateDirtyParticleReferences();
-    // applies the permutation
+    // applies the permutation and keeps the original order alive (the return value of reorderParticles).
+    // Together with newSlotForOldSlot each cell pointer can be translated back to its old slot
     const auto oldParticles = _particleList.reorderParticles(oldSlotForNewSlot);
     const auto newParticles = _particleList.particles();
     // repairs pointers in place. updateDirtyParticleReferences would clear and refill the entire vector possibly changing the order.
+    // TODO: Change this later to see the effects of cell pointers who follow the same SFC order. The idea is that the CRS and Force Traversal iterate in the same order utilizing the increased locality of an SFC curve
     for (auto &cell : this->_cells) {
-      for (auto &particle : cell._particles) {
-        const size_t oldSlot = particle - oldParticles.data();
-        particle = &newParticles[newSlotForOldSlot[oldSlot]];
+      for (auto &particlePointer : cell._particles) {
+        // pointer subtraction gives the old slot
+        const size_t oldSlot = particlePointer - oldParticles.data();
+        // the inverse lookup gives its new slot
+        particlePointer = &newParticles[newSlotForOldSlot[oldSlot]];
       }
     }
     _particleList.markAsClean();
