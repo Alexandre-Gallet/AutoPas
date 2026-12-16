@@ -318,6 +318,11 @@ typename AutoPas<Particle_T>::RegionConstIteratorT AutoPas<Particle_T>::getRegio
 }
 
 template <class Particle_T>
+InteractionTimeTotals AutoPas<Particle_T>::getInteractionTimeTotals() const {
+  return _logicHandler->getInteractionTimeTotals();
+}
+
+template <class Particle_T>
 unsigned long AutoPas<Particle_T>::getContainerType() const {
   return _logicHandler->getContainer().getContainerType();
 }

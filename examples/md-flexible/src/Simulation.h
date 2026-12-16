@@ -294,11 +294,12 @@ class Simulation {
    * @param name: The timer's name.
    * @param timeNS: The time in nano seconds.
    * @param numberWidth: The minimal field width of the printed number.
-   * @param maxTime: The simulation's total execution time.
+   * @param maxTime Time used as the denominator for the percentage.
+   * @param showZero Print the row even when the measured duration is zero.
    * @return All information of the timer in a human readable string.
    */
   [[nodiscard]] static std::string timerToString(const std::string &name, long timeNS, int numberWidth = 0,
-                                                 long maxTime = 0ul);
+                                                 long maxTime = 0ul, bool showZero = false);
 
   /**
    * Updates the position of particles in the local AutoPas container. In addition, the oldForce is set to the value of

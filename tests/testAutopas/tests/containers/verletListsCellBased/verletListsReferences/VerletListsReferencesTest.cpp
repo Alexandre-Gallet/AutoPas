@@ -72,7 +72,11 @@ std::vector<unsigned long> physicalOrder(autopas::VerletListsReferences<Particle
 void rebuildForForceTest(MolecularBackend &container, autopas::TraversalInterface &traversal, VerletParticleOrder order) {
   const auto insertionOrder = physicalOrder(container);
   container.rebuildNeighborLists(&traversal);
+  const auto phases = container.getLastRebuildPhaseTimes();
+  EXPECT_LE(phases.mortonKeyGeneration + phases.permutationBuild + phases.permutationApply, phases.particleOrdering);
+  if (order != VerletParticleOrder::morton) EXPECT_EQ(phases.mortonKeyGeneration, 0L);
   if (order == VerletParticleOrder::none) {
+    EXPECT_EQ(phases.particleOrdering, 0L);
     EXPECT_EQ(physicalOrder(container), insertionOrder);
     return;
   }
@@ -554,7 +558,13 @@ TEST_P(VerletListsReferencesTest, testHaloOwnership) {
   ATMFunctorType<> atm(cutoff);
   atm.setParticleProperties(.004);
   handler.computeInteractionsPipeline(&lj, pairwise);
+  const auto afterLJ = handler.getInteractionTimeTotals();
+  EXPECT_EQ(afterLJ.rebuildCount, 1u);
+  EXPECT_EQ(afterLJ.triwiseTraversal, 0L);
+  EXPECT_EQ(afterLJ.rebuildPhases.listConstruction, handler.getContainer().getLastRebuildPhaseTimes().listConstruction);
+  EXPECT_LE(afterLJ.rebuildPhases.listConstruction, afterLJ.rebuildTime);
   handler.computeInteractionsPipeline(&atm, triwise);
+  EXPECT_EQ(handler.getInteractionTimeTotals().pairwiseTraversal, afterLJ.pairwiseTraversal);
 
   auto &container = handler.getContainer();
   ASSERT_EQ(container.getContainerType(), autopas::ContainerOption::verletListsReferences);
@@ -618,6 +628,10 @@ TEST_P(VerletListsReferencesTest, testHaloOwnership) {
     EXPECT_EQ(iter->getF(), (std::array<double, 3>{}));
   }
   EXPECT_TRUE(handler.neighborListsAreValid());
+  const auto afterReuse = handler.getInteractionTimeTotals();
+  EXPECT_EQ(afterReuse.rebuildCount, afterLJ.rebuildCount);
+  EXPECT_EQ(afterReuse.rebuildTime, afterLJ.rebuildTime);
+  EXPECT_EQ(afterReuse.rebuildPhases.listConstruction, afterLJ.rebuildPhases.listConstruction);
 }
 
 TEST_P(VerletListsReferencesTest, testLJForces) {

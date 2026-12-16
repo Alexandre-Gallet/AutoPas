@@ -451,9 +451,9 @@ void Simulation::printProgress(size_t iterationProgress, size_t maxIterations, b
   std::cout << progressbar.str() << info.str() << std::flush;
 }
 
-std::string Simulation::timerToString(const std::string &name, long timeNS, int numberWidth, long maxTime) {
-  // only print timers that were actually used
-  if (timeNS == 0) {
+std::string Simulation::timerToString(const std::string &name, long timeNS, int numberWidth, long maxTime,
+                                      bool showZero) {
+  if (timeNS == 0 and not showZero) {
     return "";
   }
 
@@ -640,8 +640,21 @@ void Simulation::logMeasurements() {
   const long quaternionUpdate = accumulateTime(_timers.quaternionUpdate.getTotalTime());
   const long updateContainer = accumulateTime(_timers.updateContainer.getTotalTime());
   const long forceUpdateTotal = accumulateTime(_timers.forceUpdateTotal.getTotalTime());
-  const long forceUpdatePairwise = accumulateTime(_timers.forceUpdatePairwise.getTotalTime());
-  const long forceUpdateTriwise = accumulateTime(_timers.forceUpdateTriwise.getTotalTime());
+  const auto interactionTimes = _autoPasContainer->getInteractionTimeTotals();
+  const long ljTraversal = accumulateTime(interactionTimes.pairwiseTraversal);
+  const long atmTraversal = accumulateTime(interactionTimes.triwiseTraversal);
+  const long remainderTraversal = accumulateTime(interactionTimes.remainderTraversal);
+  const long rebuildTime = accumulateTime(interactionTimes.rebuildTime);
+  const auto &phases = interactionTimes.rebuildPhases;
+  const long particleOrdering = accumulateTime(phases.particleOrdering);
+  const long mortonKeyGeneration = accumulateTime(phases.mortonKeyGeneration);
+  const long permutationBuild = accumulateTime(phases.permutationBuild);
+  const long permutationApply = accumulateTime(phases.permutationApply);
+  const long listConstruction = accumulateTime(phases.listConstruction);
+  const unsigned long localRebuilds = interactionTimes.rebuildCount;
+  unsigned long rebuildCount{};
+  autopas::AutoPas_MPI_Reduce(&localRebuilds, &rebuildCount, 1, AUTOPAS_MPI_UNSIGNED_LONG, AUTOPAS_MPI_SUM, 0,
+                              AUTOPAS_MPI_COMM_WORLD);
   const long forceUpdateTuning = accumulateTime(_timers.forceUpdateTuning.getTotalTime());
   const long forceUpdateNonTuning = accumulateTime(_timers.forceUpdateNonTuning.getTotalTime());
   const long velocityUpdate = accumulateTime(_timers.velocityUpdate.getTotalTime());
@@ -691,6 +704,26 @@ void Simulation::logMeasurements() {
                                forceUpdateTotal);
     std::cout << timerToString("      ForceUpdateNonTuning        ", forceUpdateNonTuning, maximumNumberOfDigits,
                                forceUpdateTotal);
+    std::cout << "      By operation\n";
+    std::cout << timerToString("        LJTraversal               ", ljTraversal, maximumNumberOfDigits,
+                               forceUpdateTotal);
+    std::cout << timerToString("        ATMTraversal              ", atmTraversal, maximumNumberOfDigits,
+                               forceUpdateTotal);
+    std::cout << timerToString("        RemainderTraversal        ", remainderTraversal, maximumNumberOfDigits,
+                               forceUpdateTotal);
+    std::cout << timerToString("        NeighborListRebuild       ", rebuildTime, maximumNumberOfDigits,
+                               forceUpdateTotal, true);
+    if (_configuration.containerOptions.value.count(autopas::ContainerOption::verletListsReferences)) {
+      std::cout << "          VerletListsReferences phases\n";
+      const auto printPhase = [&](const char *name, long duration, long parentTime) {
+        std::cout << timerToString(name, duration, maximumNumberOfDigits, parentTime, true);
+      };
+      printPhase("            ParticleOrdering      ", particleOrdering, rebuildTime);
+      printPhase("              MortonKeyGeneration ", mortonKeyGeneration, particleOrdering);
+      printPhase("              BuildPermutation    ", permutationBuild, particleOrdering);
+      printPhase("              ApplyPermutation    ", permutationApply, particleOrdering);
+      printPhase("            ListConstruction      ", listConstruction, rebuildTime);
+    }
     std::cout << timerToString("    VelocityUpdate                ", velocityUpdate, maximumNumberOfDigits, simulate);
 #if MD_FLEXIBLE_MODE == MULTISITE
     std::cout << timerToString("    AngularVelocityUpdate         ", angularVelocityUpdate, maximumNumberOfDigits,
@@ -713,6 +746,7 @@ void Simulation::logMeasurements() {
         static_cast<double>(_autoPasContainer->getNumberOfParticles(autopas::IteratorBehavior::owned) * _iteration) *
         1e-6 / (static_cast<double>(forceUpdateTotal) * 1e-9);  // 1e-9 for ns to s, 1e-6 for M in MFUPs
     std::cout << "MFUPs/sec                          : " << mfups << "\n";
+    std::cout << "Neighbor-list rebuild calls (all ranks): " << rebuildCount << "\n";
 #ifdef AUTOPAS_ENABLE_DYNAMIC_CONTAINERS
     std::cout << "Mean Rebuild Frequency               : " << _autoPasContainer->getMeanRebuildFrequency() << "\n";
 #endif

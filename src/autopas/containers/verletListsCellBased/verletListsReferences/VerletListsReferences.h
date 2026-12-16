@@ -21,6 +21,8 @@
 #include "autopas/options/VerletParticleSorting.h"
 #include "autopas/utils/ExceptionHandler.h"
 #include "autopas/utils/Morton.h"
+#include "autopas/utils/Timer.h"
+#include "autopas/utils/logging/InteractionTimeTotals.h"
 
 namespace autopas {
 
@@ -57,21 +59,23 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
   /** Apply the selected storage order and repair cell references before assigning Verlet indices. */
   void rebuildNeighborLists(TraversalInterface *traversal) override {
     this->_neighborListIsValid.store(false, std::memory_order_relaxed);
-    if (_particleOrder == VerletParticleOrder::random) {
-      std::vector<size_t> oldSlotForNewSlot(this->_linkedCells.getParticleSlotCount());
-      // fills the vector with increasing integers 0,1,2,...
-      std::iota(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), size_t{0});
-      // rearranges the values as defined by _shuffleGenerator
-      std::shuffle(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), _shuffleGenerator);
-      this->_linkedCells.applyParticlePermutation(oldSlotForNewSlot);
-    } else if (_particleOrder == VerletParticleOrder::morton) {
-      const auto oldSlotForNewSlot = buildMortonPermutation();
-      this->_linkedCells.applyParticlePermutation(oldSlotForNewSlot);
+    NeighborListRebuildPhaseTimes phases{};
+    utils::Timer timer;
+    if (_particleOrder == VerletParticleOrder::random or _particleOrder == VerletParticleOrder::morton) {
+      timer.start();
+      reorderParticles(phases);
+      phases.particleOrdering = timer.stop();
     } else {
       this->_linkedCells.updateDirtyParticleReferences();
     }
+    timer.start();
     Base::rebuildNeighborLists(traversal);
+    phases.listConstruction = timer.stop();
+    _lastRebuildPhases = phases;
   }
+
+  /** @copydoc ParticleContainerInterface::getLastRebuildPhaseTimes() */
+  [[nodiscard]] NeighborListRebuildPhaseTimes getLastRebuildPhaseTimes() const override { return _lastRebuildPhases; }
 
   /** Traverse the last successful rebuild while its particle addresses and indices remain valid. */
   void computeInteractions(TraversalInterface *traversal) override {
@@ -88,8 +92,36 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
   [[nodiscard]] ContainerOption getContainerType() const override { return ContainerOption::verletListsReferences; }
 
  private:
-  /** @return Old slot indices in Morton order, followed by dummy slots in their original order. */
-  [[nodiscard]] std::vector<size_t> buildMortonPermutation() {
+  /**
+   * Build the selected permutation and apply it to the owning vector and its cell references.
+   * @param phases Receives the times for building and applying the permutation.
+   */
+  void reorderParticles(NeighborListRebuildPhaseTimes &phases) {
+    std::vector<size_t> oldSlotForNewSlot;
+    utils::Timer timer;
+    if (_particleOrder == VerletParticleOrder::random) {
+      timer.start();
+      oldSlotForNewSlot.resize(this->_linkedCells.getParticleSlotCount());
+      // fills the vector with increasing integers 0,1,2,...
+      std::iota(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), size_t{0});
+      // rearranges the values as defined by _shuffleGenerator
+      std::shuffle(oldSlotForNewSlot.begin(), oldSlotForNewSlot.end(), _shuffleGenerator);
+      phases.permutationBuild = timer.stop();
+    } else {
+      oldSlotForNewSlot = buildMortonPermutation(phases);
+    }
+    timer.start();
+    this->_linkedCells.applyParticlePermutation(oldSlotForNewSlot);
+    phases.permutationApply = timer.stop();
+  }
+
+  /**
+   * @param phases Receives the Morton key generation and permutation build times.
+   * @return Old slot indices in Morton order, followed by dummy slots in their original order.
+   */
+  [[nodiscard]] std::vector<size_t> buildMortonPermutation(NeighborListRebuildPhaseTimes &phases) {
+    utils::Timer timer;
+    timer.start();
     const internal::SpatialBinGrid grid{this->_linkedCells.getCellBlock(), _mortonGridLevel, utils::mortonBitsPerAxis,
                                         _mortonGridMode};
     std::vector<std::pair<std::uint64_t, size_t>> keyedSlots;
@@ -107,7 +139,9 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
           keyedSlots.emplace_back(key, keyedSlots.size());
         },
         IteratorBehavior::ownedOrHaloOrDummy);
+    phases.mortonKeyGeneration = timer.stop();
 
+    timer.start();
     // Pairs compare by key first and then by old slot, preserving the physical order within each bin.
     // TODO: This can probably be accelerated with Radix sort
     std::sort(keyedSlots.begin(), keyedSlots.end());
@@ -117,8 +151,12 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
     for (const auto &[key, oldSlot] : keyedSlots) {
       oldSlotForNewSlot.push_back(oldSlot);
     }
+    phases.permutationBuild = timer.stop();
     return oldSlotForNewSlot;
   }
+
+  /** Phase times published after a successful rebuild. */
+  NeighborListRebuildPhaseTimes _lastRebuildPhases{};
 
   /** Particle ordering policy selected at construction. */
   const VerletParticleOrder _particleOrder;

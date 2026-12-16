@@ -29,6 +29,7 @@
 #include "autopas/utils/NumberSet.h"
 #include "autopas/utils/StaticContainerSelector.h"
 #include "autopas/utils/WrapMPI.h"
+#include "autopas/utils/logging/InteractionTimeTotals.h"
 #include "autopas/utils/logging/Logger.h"
 
 namespace autopas {
@@ -1102,6 +1103,9 @@ class AutoPas {
    * @param suffix
    */
   void setOutputSuffix(const std::string &suffix) { _outputSuffix = suffix; }
+
+  /** @return Force traversal and neighbor-list rebuild totals on this rank since init(). */
+  [[nodiscard]] InteractionTimeTotals getInteractionTimeTotals() const;
 
   /**
    * Getter for the mean rebuild frequency.

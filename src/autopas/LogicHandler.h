@@ -33,6 +33,7 @@
 #include "autopas/utils/TraceTimer.h"
 #include "autopas/utils/WrapOpenMP.h"
 #include "autopas/utils/logging/FLOPLogger.h"
+#include "autopas/utils/logging/InteractionTimeTotals.h"
 #include "autopas/utils/logging/IterationLogger.h"
 #include "autopas/utils/logging/IterationMeasurements.h"
 #include "autopas/utils/logging/LiveInfoLogger.h"
@@ -622,6 +623,9 @@ class LogicHandler {
   std::tuple<const std::vector<FullParticleCell<Particle_T>> &, const std::vector<FullParticleCell<Particle_T>> &>
   getParticleBuffers() const;
 
+  /** @return A snapshot of force traversal and neighbor-list rebuild measurements on this rank. */
+  [[nodiscard]] InteractionTimeTotals getInteractionTimeTotals() const { return _interactionTimeTotals; }
+
   /**
    * Getter for the mean rebuild frequency.
    * Helpful for determining the frequency for the dynamic containers
@@ -635,7 +639,8 @@ class LogicHandler {
    */
   [[nodiscard]] double getMeanRebuildFrequency(bool considerOnlyLastNonTuningPhase = false) const {
 #ifdef AUTOPAS_ENABLE_DYNAMIC_CONTAINERS
-    const auto numRebuilds = considerOnlyLastNonTuningPhase ? _numRebuildsInNonTuningPhase : _numRebuilds;
+    const auto numRebuilds =
+        considerOnlyLastNonTuningPhase ? _numRebuildsInNonTuningPhase : _interactionTimeTotals.rebuildCount;
     // The total number of iterations is iteration + 1
     const auto iterationCount =
         considerOnlyLastNonTuningPhase ? _iteration - _iterationAfterLastTuningPhase : _iteration + 1;
@@ -847,10 +852,8 @@ class LogicHandler {
    */
   size_t _soaSortingThresholdFallback;
 
-  /**
-   * This is used to store the total number of neighbor lists rebuild.
-   */
-  size_t _numRebuilds{0};
+  /** Accumulate across interactions and container replacements for the lifetime of this handler. */
+  InteractionTimeTotals _interactionTimeTotals{};
 
   /**
    * This is used to store the total number of neighbor lists rebuilds in the non-tuning phase.
@@ -1106,10 +1109,15 @@ IterationMeasurements LogicHandler<Particle_T>::computeInteractions(Functor &fun
 #ifdef AUTOPAS_ENABLE_DYNAMIC_CONTAINERS
     this->updateRebuildPositions();
 #endif
+    // The tuning timer also includes traversal setup on iterations that reuse the list.
+    utils::Timer actualRebuild;
+    actualRebuild.start();
     _currentContainer->rebuildNeighborLists(&traversal);
+    _interactionTimeTotals.rebuildTime += actualRebuild.stop();
+    ++_interactionTimeTotals.rebuildCount;
+    _interactionTimeTotals.rebuildPhases += _currentContainer->getLastRebuildPhaseTimes();
 #ifdef AUTOPAS_ENABLE_DYNAMIC_CONTAINERS
     this->resetNeighborListsInvalidDoDynamicRebuild();
-    _numRebuilds++;
     if (not autoTuner.inTuningPhase()) {
       _numRebuildsInNonTuningPhase++;
     }
@@ -1334,6 +1342,12 @@ bool LogicHandler<Particle_T>::computeInteractionsPipeline(Functor *functor,
   /// Computing the particle interactions
   AutoPasLog(DEBUG, "Iterating with configuration: {} tuning: {}", configuration.toString(), stillTuning);
   const IterationMeasurements measurements = computeInteractions(*functor, *traversalPtr);
+  if constexpr (utils::isPairwiseFunctor<Functor>()) {
+    _interactionTimeTotals.pairwiseTraversal += measurements.timeComputeInteractions;
+  } else {
+    _interactionTimeTotals.triwiseTraversal += measurements.timeComputeInteractions;
+  }
+  _interactionTimeTotals.remainderTraversal += measurements.timeRemainderTraversal;
 
   /// Debug Output
   auto bufferSizeListing = [](const auto &buffers) -> std::string {

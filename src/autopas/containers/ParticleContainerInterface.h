@@ -21,6 +21,7 @@
 #include "autopas/utils/AutoPasMacros.h"
 #include "autopas/utils/SortingThresholdInfoInterface.h"
 #include "autopas/utils/inBox.h"
+#include "autopas/utils/logging/InteractionTimeTotals.h"
 #include "autopas/utils/optRef.h"
 
 namespace autopas {
@@ -158,6 +159,9 @@ class ParticleContainerInterface {
    * @param traversal The used traversal.
    */
   virtual void rebuildNeighborLists(TraversalInterface *traversal) = 0;
+
+  /** @return Phase times for the most recent completed rebuild. Unmeasured phases contribute zero. */
+  [[nodiscard]] virtual NeighborListRebuildPhaseTimes getLastRebuildPhaseTimes() const { return {}; }
 
   /**
    * Deletes all halo particles.
