@@ -20,13 +20,22 @@ enum class SpatialBinGridMode {
   domainRelative  ///< Level zero uses one bin for the entire local box including its halos.
 };
 
-/** Fixed storage-order settings used when creating a VerletListsReferences container. */
+/** Order of the rows shared by the pairwise and triwise Verlet traversals. */
+enum class VerletTraversalOrder {
+  cell,    ///< Linked-cell iteration order.
+  storage  ///< Physical order of particles referenced by cells.
+};
+
+/** Ordering settings used when creating a VerletListsReferences container. */
 struct VerletParticleSorting {
   VerletParticleOrder order{VerletParticleOrder::none};           ///< Ordering applied during a list rebuild.
   SpatialBinGridMode gridMode{SpatialBinGridMode::cellRelative};  ///< Geometry used for Morton bins.
   int gridLevel{0};                                               ///< Each refinement halves the bin lengths.
 
-  /** Compare all three settings when deciding whether a container can be reused. */
+  /** AoS traversal row order, independent of physical particle ordering. */
+  VerletTraversalOrder traversalOrder{VerletTraversalOrder::cell};
+
+  /** Compare all settings when deciding whether a container can be reused. */
   auto operator<=>(const VerletParticleSorting &) const = default;
 };
 

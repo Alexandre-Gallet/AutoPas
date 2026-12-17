@@ -487,6 +487,9 @@ class MDFlexConfig {
   MDFlexOption<std::string, __LINE__> verletParticleOrder{
       "none", "verlet-particle-order", true,
       "Physical particle order for VerletListsReferences: none, random, or morton."};
+  /** Order in which AoS force traversals visit the rows of reference-backed Verlet lists. */
+  MDFlexOption<std::string, __LINE__> verletTraversalOrder{
+      "cell", "verlet-traversal-order", true, "VerletListsReferences traversal order: cell or storage."};
   /** Geometry used for Morton bins at level zero. */
   MDFlexOption<std::string, __LINE__> mortonGridMode{
       "cell", "morton-grid-mode", true,

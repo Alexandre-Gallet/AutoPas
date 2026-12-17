@@ -121,7 +121,7 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
   }
 
   /**
-   * Returns the particle-pointer-to-SoA-index map.
+   * Returns the particle-pointer-to-Verlet-row map.
    * Built once per rebuild alongside the CRS list.
    * @return the particle index map
    */
@@ -170,24 +170,29 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
     this->_neighborListIsValid.store(true, std::memory_order_relaxed);
   }
 
- private:
+ protected:
   /**
-   * Builds the particle-pointer -> SoA-index map and returns the particle count N.
-   * Iterates over owned + halo + dummy particles in the same order as the SoA loader, so index i here matches row i in
-   * the SoA buffer.
-   * @return Total number of particles (owned + halo + dummy).
+   * Collect the particles that own Verlet rows. The default order matches the cell-based SoA loader.
+   * @param rows Empty vector to fill in traversal order.
    */
+  virtual void collectParticlesInRowOrder(std::vector<Particle_T *> &rows) {
+    for (auto iter = this->begin(IteratorBehavior::ownedOrHaloOrDummy); iter.isValid(); ++iter) {
+      rows.push_back(&*iter);
+    }
+  }
+
+ private:
+  /** Build both directions of the particle-to-row mapping before generating neighbor indices. */
   size_t buildParticleIndex() {
-    _particleToIndex.clear();
-    _particleToIndex.reserve(this->_linkedCells.size());
     _indexToParticle.clear();
     _indexToParticle.reserve(this->_linkedCells.size());
-    size_t idx = 0;
-    for (auto iter = this->begin(IteratorBehavior::ownedOrHaloOrDummy); iter.isValid(); ++iter, ++idx) {
-      _particleToIndex[&(*iter)] = idx;
-      _indexToParticle.push_back(&*iter);
+    collectParticlesInRowOrder(_indexToParticle);
+    _particleToIndex.clear();
+    _particleToIndex.reserve(_indexToParticle.size());
+    for (size_t row = 0; row < _indexToParticle.size(); ++row) {
+      _particleToIndex.emplace(_indexToParticle[row], row);
     }
-    return idx;
+    return _indexToParticle.size();
   }
 
   /**
@@ -504,7 +509,7 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
   }
 
   /**
-   * Mapping of every particle pointer to its dense SoA index.
+   * Mapping of each indexed particle pointer to its dense Verlet row index.
    * Built once per rebuild in buildParticleIndex() before the traversal.
    * Shared with InteractionListGeneratorFunctor during list construction and with the traversal for the AoS force
    * computations.
@@ -512,8 +517,7 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
   std::unordered_map<const Particle_T *, size_t> _particleToIndex;
 
   /**
-   * Flat array mapping SoA index i -> pointer to particle i.
-   * Built in initTraversal() in the same cell/particle iteration order as VerletLists::buildParticleIndex().
+   * Flat array mapping each Verlet row to its particle, populated by buildParticleIndex().
    * Used during AoS force computations to resolve CRS neighbor indices to particles.
    */
   std::vector<ParticleType *> _indexToParticle;

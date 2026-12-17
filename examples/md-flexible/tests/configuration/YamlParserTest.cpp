@@ -24,6 +24,11 @@ TEST_F(YamlParserTest, verletParticleSortingDefaultsAndLevelLimits) {
   EXPECT_EQ(defaults.order, autopas::VerletParticleOrder::none);
   EXPECT_EQ(defaults.gridMode, autopas::SpatialBinGridMode::cellRelative);
   EXPECT_EQ(defaults.gridLevel, 0);
+  EXPECT_EQ(defaults.traversalOrder, autopas::VerletTraversalOrder::cell);
+
+  config.verletTraversalOrder.value = "unknown";
+  EXPECT_THROW(static_cast<void>(config.getVerletParticleSorting()), std::invalid_argument);
+  config.verletTraversalOrder.value = "cell";
 
   config.verletParticleOrder.value = "random";
   config.mortonGridLevel.value = -1;
@@ -44,6 +49,8 @@ TEST_F(YamlParserTest, verletParticleSortingReachesMortonRebuild) {
   MDFlexConfig config;
   config.yamlFilename.value = std::string(YAMLDIRECTORY) + "mortonOrdering.yaml";
   ASSERT_TRUE(MDFlexParser::YamlParser::parseYamlFile(config));
+
+  ASSERT_EQ(config.getVerletParticleSorting().traversalOrder, autopas::VerletTraversalOrder::storage);
 
   autopas::AutoPas<Molecule> autoPas;
   constexpr auto triwise = autopas::InteractionTypeOption::triwise;

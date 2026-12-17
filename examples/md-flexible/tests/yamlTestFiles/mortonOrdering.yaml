@@ -1,4 +1,5 @@
 container: [VerletListsReferences]
 verlet-particle-order: morton
+verlet-traversal-order: storage
 morton-grid-level: 1
 morton-grid-mode: domain

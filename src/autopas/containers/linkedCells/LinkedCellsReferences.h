@@ -207,6 +207,21 @@ class LinkedCellsReferences : public CellBasedParticleContainer<ReferenceParticl
 
   void rebuildNeighborLists(TraversalInterface *traversal) override { updateDirtyParticleReferences(); }
 
+  /**
+   * Collect the particles referenced by cells in physical slot order.
+   * @param rows Receives one pointer per cell entry. A dummy inserted without a cell reference has no row.
+   */
+  void collectCellParticlesInStorageOrder(std::vector<Particle_T *> &rows) {
+    const auto slots = _particleList.particles();
+    rows.assign(slots.size(), nullptr);
+    for (const auto &cell : this->_cells) {
+      for (auto *particle : cell._particles) {
+        rows[particle - slots.data()] = particle;
+      }
+    }
+    std::erase(rows, nullptr);
+  }
+
   /** @return Number of slots in the owning vector, including dummies without a cell reference. */
   [[nodiscard]] size_t getParticleSlotCount() const { return _particleList.totalSize(); }
 

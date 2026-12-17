@@ -46,15 +46,18 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
    * @param particleOrder Physical ordering policy for the particle vector.
    * @param mortonGridLevel Morton bin resolution. Each level above zero halves the bin lengths along all axes.
    * @param mortonGridMode At level zero, use one bin per linked cell or one bin for the entire halo-inclusive box.
+   * @param traversalOrder Order of the center particles in the AoS Verlet traversal.
    */
   VerletListsReferences(const std::array<double, 3> &boxMin, const std::array<double, 3> &boxMax, double cutoff,
                         double skin, typename Base::BuildVerletListType buildVerletListType = Base::VerletSoA,
                         double cellSizeFactor = 1.0, VerletParticleOrder particleOrder = VerletParticleOrder::none,
-                        int mortonGridLevel = 0, SpatialBinGridMode mortonGridMode = SpatialBinGridMode::cellRelative)
+                        int mortonGridLevel = 0, SpatialBinGridMode mortonGridMode = SpatialBinGridMode::cellRelative,
+                        VerletTraversalOrder traversalOrder = VerletTraversalOrder::cell)
       : Base(boxMin, boxMax, cutoff, skin, buildVerletListType, cellSizeFactor),
         _particleOrder(particleOrder),
         _mortonGridLevel(mortonGridLevel),
-        _mortonGridMode(mortonGridMode) {}
+        _mortonGridMode(mortonGridMode),
+        _traversalOrder(traversalOrder) {}
 
   /** Apply the selected storage order and repair cell references before assigning Verlet indices. */
   void rebuildNeighborLists(TraversalInterface *traversal) override {
@@ -85,13 +88,26 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
           "Call rebuildNeighborLists() after changing particle storage.");
       return;
     }
-    VerletLists<Particle_T, LinkedCellsReferences<Particle_T>>::computeInteractions(traversal);
+    if (_traversalOrder == VerletTraversalOrder::storage and traversal->getDataLayout() == DataLayoutOption::soa) {
+      utils::ExceptionHandler::exception("Storage-ordered Verlet rows require an AoS force traversal.");
+      return;
+    }
+    Base::computeInteractions(traversal);
   }
 
   /** @copydoc ParticleContainerInterface::getContainerType() */
   [[nodiscard]] ContainerOption getContainerType() const override { return ContainerOption::verletListsReferences; }
 
  private:
+  /** @copydoc Base::collectParticlesInRowOrder() */
+  void collectParticlesInRowOrder(std::vector<Particle_T *> &rows) override {
+    if (_traversalOrder == VerletTraversalOrder::storage) {
+      this->_linkedCells.collectCellParticlesInStorageOrder(rows);
+    } else {
+      Base::collectParticlesInRowOrder(rows);
+    }
+  }
+
   /**
    * Build the selected permutation and apply it to the owning vector and its cell references.
    * @param phases Receives the times for building and applying the permutation.
@@ -164,6 +180,8 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
   const int _mortonGridLevel;
   /** Geometry subdivided to obtain the Morton bin coordinates. */
   const SpatialBinGridMode _mortonGridMode;
+  /** Row numbering used by both LJ and ATM throughout a list's lifetime. */
+  const VerletTraversalOrder _traversalOrder;
 
   /** Seed once per container so successive rebuilds follow a reproducible sequence of shuffles. */
   std::minstd_rand _shuffleGenerator{42};

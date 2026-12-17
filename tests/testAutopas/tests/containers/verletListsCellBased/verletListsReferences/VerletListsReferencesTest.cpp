@@ -8,6 +8,7 @@
 
 #include <gmock/gmock.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -27,6 +28,7 @@
 #include "autopas/tuning/selectors/ContainerSelector.h"
 #include "autopas/tuning/selectors/TraversalSelector.h"
 #include "autopas/utils/StaticContainerSelector.h"
+#include "testingHelpers/NumThreadGuard.h"
 #include "testingHelpers/commonTypedefs.h"
 
 namespace {
@@ -42,13 +44,14 @@ using MolecularBackend = autopas::VerletListsReferences<Molecule>;
 using NeighborRows = std::map<unsigned long, std::multiset<unsigned long>>;
 using autopas::SpatialBinGridMode;
 using autopas::VerletParticleOrder;
+using autopas::VerletTraversalOrder;
 
 struct ForceOrderCase {
   autopas::VerletParticleSorting sorting;
   const char *description;
 };
 
-constexpr std::array<ForceOrderCase, 7> forceOrderCases{{
+constexpr std::array<ForceOrderCase, 8> forceOrderCases{{
     {{VerletParticleOrder::none}, "particle order = none"},
     {{VerletParticleOrder::random}, "particle order = random"},
     {{VerletParticleOrder::morton, SpatialBinGridMode::cellRelative, 0}, "Morton, cell level 0"},
@@ -56,6 +59,8 @@ constexpr std::array<ForceOrderCase, 7> forceOrderCases{{
     {{VerletParticleOrder::morton, SpatialBinGridMode::domainRelative, 1}, "Morton, domain level 1"},
     {{VerletParticleOrder::morton, SpatialBinGridMode::domainRelative, 2}, "Morton, domain level 2"},
     {{VerletParticleOrder::morton, SpatialBinGridMode::domainRelative, 3}, "Morton, domain level 3"},
+    {{VerletParticleOrder::morton, SpatialBinGridMode::domainRelative, 3, VerletTraversalOrder::storage},
+     "Morton, domain level 3 with storage-ordered rows"},
 }};
 
 // A seeded shuffle may leave a particle in its original slot on these small fixtures.
@@ -305,6 +310,65 @@ TEST_P(VerletListsReferencesTest, mortonRebuildUsesSelectedBinGrid) {
   EXPECT_THAT(physicalOrder(cellGrid), ::testing::ElementsAre(40ul, 10ul, 20ul, 30ul));
   // The halo-inclusive box splits at x = 3.5. IDs 20, 40 and 10 share a bin and keep their insertion order.
   EXPECT_THAT(physicalOrder(domainGrid), ::testing::ElementsAre(20ul, 40ul, 10ul, 30ul));
+}
+
+TEST_P(VerletListsReferencesTest, traversalOrderChangesCentersAndPreservesNeighborSequence) {
+  // A single thread makes the sequence of force calls directly observable.
+  const NumThreadGuard threads{1};
+  std::map<unsigned long, std::vector<unsigned long>> cellNeighbors;
+  for (const auto order : {VerletTraversalOrder::cell, VerletTraversalOrder::storage}) {
+    const autopas::VerletParticleSorting sorting{VerletParticleOrder::morton, SpatialBinGridMode::cellRelative, 3,
+                                                 order};
+    const autopas::ContainerSelectorInfo info{boxMin, boxMax, cutoff, GetParam(), skin, 64, 8, 100,
+                                              autopas::LoadEstimatorOption::none, sorting};
+    auto selected = autopas::ContainerSelector<ParticleFP64>::generateContainer(
+        autopas::ContainerOption::verletListsReferences, info);
+    auto &container = dynamic_cast<Backend &>(*selected);
+    // The three owned particles share a cell but occupy distinct Morton bins at both cell-size factors.
+    container.addParticle({{1.65, 1.25, 1.25}, {}, 30});
+    container.addParticle({{1.35, 1.25, 1.25}, {}, 99, autopas::OwnershipState::dummy});
+    container.addParticle({{1.05, 1.25, 1.25}, {}, 10});
+    container.addHaloParticle({{.96, 1.25, 1.25}, {}, 40, autopas::OwnershipState::halo});
+    container.addParticle({{1.34, 1.25, 1.25}, {}, 20});
+
+    MPairwiseFunctor pair;
+    MTriwiseFunctor triple;
+    PairTraversal pairTraversal(pair, dataLayout, newton3);
+    autopas::VLListIterationTraversal<Backend::ParticleCellType, MTriwiseFunctor> tripleTraversal(triple, dataLayout,
+                                                                                                  newton3);
+    container.rebuildNeighborLists(&pairTraversal);
+    ASSERT_THAT(physicalOrder(container), ::testing::ElementsAre(40ul, 10ul, 20ul, 30ul, 99ul));
+    ASSERT_EQ(container.getParticleIndex().size(), 4ul);
+
+    std::vector<unsigned long> pairCenters, tripleCenters;
+    std::map<unsigned long, std::vector<unsigned long>> neighbors;
+    EXPECT_CALL(pair, AoSFunctor(::testing::_, ::testing::_, false))
+        .WillRepeatedly([&](ParticleFP64 &center, ParticleFP64 &neighbor, bool) {
+          neighbors[center.getID()].push_back(neighbor.getID());
+          if (center.isOwned()) pairCenters.push_back(center.getID());
+        });
+    EXPECT_CALL(triple, AoSFunctor(::testing::_, ::testing::_, ::testing::_, false))
+        .Times(9)
+        .WillRepeatedly([&](ParticleFP64 &center, ParticleFP64 &, ParticleFP64 &, bool) {
+          tripleCenters.push_back(center.getID());
+        });
+    // Both traversals consume the same completed rebuild.
+    container.computeInteractions(&pairTraversal);
+    container.computeInteractions(&tripleTraversal);
+
+    pairCenters.erase(std::unique(pairCenters.begin(), pairCenters.end()), pairCenters.end());
+    tripleCenters.erase(std::unique(tripleCenters.begin(), tripleCenters.end()), tripleCenters.end());
+    const std::vector<unsigned long> expectedCenters =
+        order == VerletTraversalOrder::cell ? std::vector<unsigned long>{30, 10, 20}
+                                            : std::vector<unsigned long>{10, 20, 30};
+    EXPECT_EQ(pairCenters, expectedCenters);
+    EXPECT_EQ(tripleCenters, expectedCenters);
+    if (order == VerletTraversalOrder::cell) {
+      cellNeighbors = neighbors;
+    } else {
+      EXPECT_EQ(neighbors, cellNeighbors);
+    }
+  }
 }
 
 TEST_P(VerletListsReferencesTest, randomRebuildChangesPhysicalOrderAndPreservesNeighborRows) {
@@ -640,7 +704,7 @@ TEST_P(VerletListsReferencesTest, testLJForces) {
     // All three pairwise distances are below the cutoff, and the particles start with zero force. The {} between the position and ID initializes the velocity.
     // The particle’s force starts at zero through its own initialization.
     MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), sorting.order,
-                               sorting.gridLevel, sorting.gridMode);
+                               sorting.gridLevel, sorting.gridMode, sorting.traversalOrder);
     // ID 30 is inserted last and has the smallest Morton key at every tested level and cell-size factor.
     std::vector<Molecule> reference{{{3.8, 3.2, 3.1}, {}, 10}, {{3.5, 3.6, 3.4}, {}, 20}, {{3.2, 3., 3.}, {}, 30}};
     // copies all particles into the container. The container owns separate copies of the particles
@@ -683,7 +747,7 @@ TEST_P(VerletListsReferencesTest, testATMForces) {
     SCOPED_TRACE(description);
     // create the container and the particles. All particles, including the halo particle are within the cutoff distance of each other
     MolecularBackend container(boxMin, boxMax, cutoff, skin, MolecularBackend::VerletSoA, GetParam(), sorting.order,
-                               sorting.gridLevel, sorting.gridMode);
+                               sorting.gridLevel, sorting.gridMode, sorting.traversalOrder);
     std::vector<Molecule> reference{{{1.7, 3.1, 2.7}, {}, 30}, {{1.8, 3.6, 2.4}, {}, 10},
                                     {{1.7, 3., 2.1}, {}, 20},  {{.95, 3.3, 2.45}, {}, 40}};
     // set the last particle as a halo particle
