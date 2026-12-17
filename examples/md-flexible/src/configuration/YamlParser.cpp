@@ -653,6 +653,10 @@ bool MDFlexParser::YamlParser::parseYamlFile(MDFlexConfig &config) {
         expected = "cell or storage";
         description = config.verletTraversalOrder.description;
         config.verletTraversalOrder.value = node[key].as<std::string>();
+      } else if (key == config.verletNeighborOrder.name) {
+        expected = "discovery or storage";
+        description = config.verletNeighborOrder.description;
+        config.verletNeighborOrder.value = node[key].as<std::string>();
       } else if (key == config.mortonGridMode.name) {
         expected = "cell or domain";
         description = config.mortonGridMode.description;

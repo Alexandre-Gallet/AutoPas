@@ -122,7 +122,7 @@ class MDFlexConfig {
    */
   [[nodiscard]] std::string to_string() const;
 
-  /** Resolve the YAML particle-order and grid settings for AutoPas. Throws on unsupported values. */
+  /** Resolve the Verlet ordering and Morton grid settings for AutoPas. Throws on unsupported values. */
   [[nodiscard]] autopas::VerletParticleSorting getVerletParticleSorting() const;
 
   /**
@@ -490,6 +490,10 @@ class MDFlexConfig {
   /** Order in which AoS force traversals visit the rows of reference-backed Verlet lists. */
   MDFlexOption<std::string, __LINE__> verletTraversalOrder{
       "cell", "verlet-traversal-order", true, "VerletListsReferences traversal order: cell or storage."};
+  /** Order of neighbors within each reference-backed Verlet list. */
+  MDFlexOption<std::string, __LINE__> verletNeighborOrder{
+      "discovery", "verlet-neighbor-order", true,
+      "Order within each VerletListsReferences neighbor list: discovery or storage."};
   /** Geometry used for Morton bins at level zero. */
   MDFlexOption<std::string, __LINE__> mortonGridMode{
       "cell", "morton-grid-mode", true,

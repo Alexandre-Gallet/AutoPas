@@ -22,6 +22,7 @@
 #include "autopas/utils/ExceptionHandler.h"
 #include "autopas/utils/Morton.h"
 #include "autopas/utils/Timer.h"
+#include "autopas/utils/WrapOpenMP.h"
 #include "autopas/utils/logging/InteractionTimeTotals.h"
 
 namespace autopas {
@@ -47,17 +48,20 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
    * @param mortonGridLevel Morton bin resolution. Each level above zero halves the bin lengths along all axes.
    * @param mortonGridMode At level zero, use one bin per linked cell or one bin for the entire halo-inclusive box.
    * @param traversalOrder Order of the center particles in the AoS Verlet traversal.
+   * @param neighborOrder Order of the neighbors within each center particle's list.
    */
   VerletListsReferences(const std::array<double, 3> &boxMin, const std::array<double, 3> &boxMax, double cutoff,
                         double skin, typename Base::BuildVerletListType buildVerletListType = Base::VerletSoA,
                         double cellSizeFactor = 1.0, VerletParticleOrder particleOrder = VerletParticleOrder::none,
                         int mortonGridLevel = 0, SpatialBinGridMode mortonGridMode = SpatialBinGridMode::cellRelative,
-                        VerletTraversalOrder traversalOrder = VerletTraversalOrder::cell)
+                        VerletTraversalOrder traversalOrder = VerletTraversalOrder::cell,
+                        VerletNeighborOrder neighborOrder = VerletNeighborOrder::discovery)
       : Base(boxMin, boxMax, cutoff, skin, buildVerletListType, cellSizeFactor),
         _particleOrder(particleOrder),
         _mortonGridLevel(mortonGridLevel),
         _mortonGridMode(mortonGridMode),
-        _traversalOrder(traversalOrder) {}
+        _traversalOrder(traversalOrder),
+        _neighborOrder(neighborOrder) {}
 
   /** Apply the selected storage order and repair cell references before assigning Verlet indices. */
   void rebuildNeighborLists(TraversalInterface *traversal) override {
@@ -99,6 +103,26 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
   [[nodiscard]] ContainerOption getContainerType() const override { return ContainerOption::verletListsReferences; }
 
  private:
+  /** @copydoc Base::orderNeighborsForListIteration() */
+  void orderNeighborsForListIteration(typename VerletListHelpers<Particle_T>::NeighborListCRS &neighborList,
+                                      const std::vector<Particle_T *> &indexToParticle) const override {
+    if (_neighborOrder == VerletNeighborOrder::discovery) return;
+
+    // Each thread sorts disjoint ranges of the flat index array after the builder finishes filling it.
+    AUTOPAS_OPENMP(parallel for schedule(static))
+    for (size_t row = 0; row < neighborList.size(); ++row) {
+      if (neighborList.count(row) < 2) continue;
+      auto neighbors = neighborList.getNeighbors(row);
+      if (_traversalOrder == VerletTraversalOrder::storage) {
+        // With storage-ordered centers, Verlet indices already increase with the physical slot.
+        std::ranges::sort(neighbors);
+      } else {
+        // Cell-ordered indices can be out of slot order. All pointers refer into the same owning vector.
+        std::ranges::sort(neighbors, {}, [&indexToParticle](size_t index) { return indexToParticle[index]; });
+      }
+    }
+  }
+
   /** @copydoc Base::collectParticlesInRowOrder() */
   void collectParticlesInRowOrder(std::vector<Particle_T *> &rows) override {
     if (_traversalOrder == VerletTraversalOrder::storage) {
@@ -182,6 +206,8 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
   const SpatialBinGridMode _mortonGridMode;
   /** Row numbering used by both LJ and ATM throughout a list's lifetime. */
   const VerletTraversalOrder _traversalOrder;
+  /** Visit order of the neighbors within one row. */
+  const VerletNeighborOrder _neighborOrder;
 
   /** Seed once per container so successive rebuilds follow a reproducible sequence of shuffles. */
   std::minstd_rand _shuffleGenerator{42};

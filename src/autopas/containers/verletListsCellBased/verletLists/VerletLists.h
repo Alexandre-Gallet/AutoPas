@@ -143,6 +143,7 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
     switch (traversal->getTraversalType()) {
       case TraversalOption::vl_list_iteration: {
         this->updateNeighborLists(buildWithN3);
+        orderNeighborsForListIteration(_neighborList, _indexToParticle);
         break;
       }
       case TraversalOption::vl_list_iteration_c27: {
@@ -171,6 +172,14 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
   }
 
  protected:
+  /**
+   * Choose the order of the entries in each completed vl_list_iteration row. The default keeps discovery order.
+   * @param neighborList Filled CRS list used by pairwise and triwise traversal.
+   * @param indexToParticle Particle addressed by each Verlet index.
+   */
+  virtual void orderNeighborsForListIteration(typename VerletListHelpers<Particle_T>::NeighborListCRS &neighborList,
+                                              const std::vector<Particle_T *> &indexToParticle) const {}
+
   /**
    * Collect the particles that own Verlet rows. The default order matches the cell-based SoA loader.
    * @param rows Empty vector to fill in traversal order.

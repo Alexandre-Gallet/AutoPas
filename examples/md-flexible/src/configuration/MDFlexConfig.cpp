@@ -223,6 +223,12 @@ autopas::VerletParticleSorting MDFlexConfig::getVerletParticleSorting() const {
     throw std::invalid_argument("Unknown verlet-traversal-order '" + verletTraversalOrder.value +
                                 "'. Expected cell or storage.");
   }
+  if (verletNeighborOrder.value == "storage") {
+    sorting.neighborOrder = autopas::VerletNeighborOrder::storage;
+  } else if (verletNeighborOrder.value != "discovery") {
+    throw std::invalid_argument("Unknown verlet-neighbor-order '" + verletNeighborOrder.value +
+                                "'. Expected discovery or storage.");
+  }
   if (mortonGridMode.value == "domain") {
     sorting.gridMode = autopas::SpatialBinGridMode::domainRelative;
     if (mortonGridLevel.value < 0) {
@@ -272,6 +278,7 @@ std::string MDFlexConfig::to_string() const {
   if (containerOptions.value.count(autopas::ContainerOption::verletListsReferences)) {
     printOption(verletParticleOrder);
     printOption(verletTraversalOrder);
+    printOption(verletNeighborOrder);
     printOption(mortonGridMode);
     printOption(mortonGridLevel);
   }

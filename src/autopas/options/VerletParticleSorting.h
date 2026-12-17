@@ -26,6 +26,12 @@ enum class VerletTraversalOrder {
   storage  ///< Physical order of particles referenced by cells.
 };
 
+/** Visit order of the neighbors within one Verlet list. */
+enum class VerletNeighborOrder {
+  discovery,  ///< Keep the sequence produced by the neighbor-list builder.
+  storage     ///< Visit neighbors in physical particle storage order.
+};
+
 /** Ordering settings used when creating a VerletListsReferences container. */
 struct VerletParticleSorting {
   VerletParticleOrder order{VerletParticleOrder::none};           ///< Ordering applied during a list rebuild.
@@ -34,6 +40,9 @@ struct VerletParticleSorting {
 
   /** AoS traversal row order, independent of physical particle ordering. */
   VerletTraversalOrder traversalOrder{VerletTraversalOrder::cell};
+
+  /** Order within each row, independent of the order of the center particles. */
+  VerletNeighborOrder neighborOrder{VerletNeighborOrder::discovery};
 
   /** Compare all settings when deciding whether a container can be reused. */
   auto operator<=>(const VerletParticleSorting &) const = default;
