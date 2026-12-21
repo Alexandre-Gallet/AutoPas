@@ -1,12 +1,14 @@
 # Local one-thread LJ + ATM benchmark based on 3BodyTestAlexandreThesis.yaml.
 container                            :  [VerletListsReferences]
-verlet-particle-order                :  none   # none, random, or morton
+verlet-particle-order                :  morton  # none, random, or morton
+verlet-traversal-order               :  storage   # cell or storage (physical particle order)
+verlet-neighbor-order                :  storage # discovery (default) or storage determining whether the neighbor lists themselves will be sorted or no
 morton-grid-mode                     :  domain # cell or domain
-morton-grid-level                    :  1 # in domain mode: 0 everything in one bin, can be useful for overhead measurements.
-                                          # Each next level splits the domain into 8 smaller pieces, each axis gets halved.
-                                          # This goes up to 21 levels (22 counting 0)
-                                          # in cell mode: You can group cells together with negative values in theory up to integer limit as max level.
-                                          # The limit where this is useful i.e. all particles are already grouped together will probably arrive much earlier.
+morton-grid-level                    :  5 # in domain mode: 0 everything in one bin, can be useful for overhead measurements.
+  # Each next level splits the domain into 8 smaller pieces, each axis gets halved.
+  # This goes up to 21 levels (22 counting 0)
+  # in cell mode: You can group cells together with negative values in theory up to integer limit as max level.
+# The limit where this is useful i.e. all particles are already grouped together will probably arrive much earlier.
 
 functor-3b                           :  axilrod-teller-muto
 traversal-3b                         :  [vl_list_iteration]
@@ -16,7 +18,7 @@ data-layout-3b                       :  [AoS]
 functor                              :  lj-hwy
 traversal                            :  [vl_list_iteration]
 newton3                              :  [disabled]
-data-layout                          :  [AoS]
+data-layout                          :  [SoA]
 
 # Use AUTOPAS_ENABLE_DYNAMIC_CONTAINERS=OFF for five scheduled rebuilds in 50 iterations.
 verlet-rebuild-frequency             :  10
@@ -44,7 +46,9 @@ Objects:
   CubeClosestPacked:
     0:
       # 24 FCC unit cells per axis at spacing 1.2 give 4 * 24^3 = 55,296 owned particles.
-      box-length                     :  [40.729350596345135, 40.729350596345135, 40.729350596345135]
+      # box-length                     :  [40.729350596345135, 40.729350596345135, 40.729350596345135]
+      # 30 FCC per axis giving 108000 owned particles
+      box-length: [50.91168824543142, 50.91168824543142, 50.91168824543142]
       bottomLeftCorner               :  [0, 0, 0]
       particle-spacing               :  1.2
       velocity                       :  [0, 0, 0]
