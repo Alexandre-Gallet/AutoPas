@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -101,6 +102,33 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
 
   /** @copydoc ParticleContainerInterface::getContainerType() */
   [[nodiscard]] ContainerOption getContainerType() const override { return ContainerOption::verletListsReferences; }
+
+  /**
+   * Count directed Verlet entries from owned centers to live neighbors by absolute vector-slot distance.
+   * Bin g counts entries whose particles are g slots apart, including any intervening halo or dummy slots.
+   * @pre The neighbor list and its particle addresses are valid.
+   * @return One bin per slot in the owning particle vector.
+   */
+  [[nodiscard]] std::vector<std::uint64_t> getNeighborGapHistogram() const {
+    if (not this->_neighborListIsValid.load(std::memory_order_relaxed)) {
+      utils::ExceptionHandler::exception("getNeighborGapHistogram() requires a valid neighbor list.");
+      return {};
+    }
+    std::vector<std::uint64_t> histogram(this->_linkedCells.getParticleSlotCount());
+    const auto &particles = this->getParticlesInRowOrder();
+    const auto &lists = this->getNeighborList();
+    for (size_t row = 0; row < lists.size(); ++row) {
+      const auto *center = particles[row];
+      if (not center->isOwned()) continue;
+      for (const auto neighborIndex : lists.getNeighbors(row)) {
+        const auto *neighbor = particles[neighborIndex];
+        if (neighbor->isDummy()) continue;
+        // Both point into the same owning vector, independently of the order of the Verlet rows.
+        ++histogram[std::abs(neighbor - center)];
+      }
+    }
+    return histogram;
+  }
 
  private:
   /** @copydoc Base::orderNeighborsForListIteration() */

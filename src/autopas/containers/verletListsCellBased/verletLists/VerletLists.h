@@ -190,6 +190,10 @@ class VerletLists : public VerletListsLinkedBase<Particle_T, Storage_T> {
     }
   }
 
+ protected:
+  /** Particle addresses in the row order of the most recently rebuilt CRS list. */
+  [[nodiscard]] const std::vector<ParticleType *> &getParticlesInRowOrder() const { return _indexToParticle; }
+
  private:
   /** Build both directions of the particle-to-row mapping before generating neighbor indices. */
   size_t buildParticleIndex() {

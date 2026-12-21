@@ -19,6 +19,13 @@ if (AUTOPAS_LOG_ITERATIONS OR AUTOPAS_LOG_ALL)
     message(STATUS "IterationLogger enabled.")
 endif ()
 
+# option for NeighborGapLogger
+option(AUTOPAS_LOG_NEIGHBOR_GAPS "Log physical neighbor-slot gap histograms after reference-backed Verlet rebuilds." OFF)
+if (AUTOPAS_LOG_NEIGHBOR_GAPS OR AUTOPAS_LOG_ALL)
+    target_compile_definitions(autopas PUBLIC AUTOPAS_LOG_NEIGHBOR_GAPS)
+    message(STATUS "Verlet neighbor gap logging enabled.")
+endif ()
+
 # option for FLOPLogger
 option(AUTOPAS_LOG_FLOPS "Generate a csv tracking the FLOP count and hit rate." OFF)
 if (AUTOPAS_LOG_FLOPS OR AUTOPAS_LOG_ALL)
