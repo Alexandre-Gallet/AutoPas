@@ -9,6 +9,7 @@
 
 #include "TypeDefinitions.h"
 #include "autopas/AutoPasDecl.h"
+#include "autopas/utils/IttTask.h"
 #include "autopas/utils/WrapMPI.h"
 #include "autopas/utils/WrapOpenMP.h"
 
@@ -250,7 +251,10 @@ void Simulation::run() {
     // still be rebuilt in frozen scenarios e.g. for algorithm performance data gathering purposes. Also, it bumps the
     // iteration counter which can be used to uniquely identify functor calls.
     _timers.updateContainer.start();
-    auto emigrants = _autoPasContainer->updateContainer();
+    auto emigrants = [&] {
+      AUTOPAS_ITT_TASK("UpdateContainer");
+      return _autoPasContainer->updateContainer();
+    }();
     _timers.updateContainer.stop();
 
     if (_configuration.deltaT.value != 0 and not _simulationIsPaused) {
@@ -471,6 +475,7 @@ std::string Simulation::timerToString(const std::string &name, long timeNS, int 
 }
 
 void Simulation::updatePositionsAndResetForces() {
+  AUTOPAS_ITT_TASK("PositionUpdate");
   _timers.positionUpdate.start();
   TimeDiscretization::calculatePositionsAndResetForces(
       *_autoPasContainer, *(_configuration.getParticlePropertiesLibrary()), _configuration.deltaT.value,
@@ -526,6 +531,7 @@ void Simulation::updateVelocities() {
   const double deltaT = _configuration.deltaT.value;
 
   if (deltaT != 0) {
+    AUTOPAS_ITT_TASK("VelocityUpdate");
     _timers.velocityUpdate.start();
     TimeDiscretization::calculateVelocities(*_autoPasContainer, *(_configuration.getParticlePropertiesLibrary()),
                                             deltaT);

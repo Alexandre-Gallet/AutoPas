@@ -21,6 +21,7 @@
 #include "autopas/options/IteratorBehavior.h"
 #include "autopas/options/VerletParticleSorting.h"
 #include "autopas/utils/ExceptionHandler.h"
+#include "autopas/utils/IttTask.h"
 #include "autopas/utils/Morton.h"
 #include "autopas/utils/Timer.h"
 #include "autopas/utils/WrapOpenMP.h"
@@ -70,15 +71,19 @@ class VerletListsReferences : public VerletLists<Particle_T, LinkedCellsReferenc
     NeighborListRebuildPhaseTimes phases{};
     utils::Timer timer;
     if (_particleOrder == VerletParticleOrder::random or _particleOrder == VerletParticleOrder::morton) {
+      AUTOPAS_ITT_TASK("ParticleOrdering");
       timer.start();
       reorderParticles(phases);
       phases.particleOrdering = timer.stop();
     } else {
       this->_linkedCells.updateDirtyParticleReferences();
     }
-    timer.start();
-    Base::rebuildNeighborLists(traversal);
-    phases.listConstruction = timer.stop();
+    {
+      AUTOPAS_ITT_TASK("ListConstruction");
+      timer.start();
+      Base::rebuildNeighborLists(traversal);
+      phases.listConstruction = timer.stop();
+    }
     _lastRebuildPhases = phases;
   }
 

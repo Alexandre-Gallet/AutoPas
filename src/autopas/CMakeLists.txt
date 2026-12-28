@@ -23,6 +23,21 @@ endif ()
 
 add_library(autopas STATIC ${MY_SRC})
 
+option(AUTOPAS_ENABLE_ITT "Mark AutoPas tasks for Intel VTune profiling." OFF)
+if (AUTOPAS_ENABLE_ITT)
+    find_path(AUTOPAS_ITT_INCLUDE_DIR NAMES ittnotify.h
+            HINTS ENV VTUNE_PROFILER_DIR
+            PATHS /opt/intel/oneapi/vtune/latest
+            PATH_SUFFIXES include sdk/include REQUIRED)
+    find_library(AUTOPAS_ITT_LIBRARY NAMES ittnotify
+            HINTS ENV VTUNE_PROFILER_DIR
+            PATHS /opt/intel/oneapi/vtune/latest
+            PATH_SUFFIXES lib64 lib sdk/lib64 REQUIRED)
+    target_compile_definitions(autopas PUBLIC AUTOPAS_ENABLE_ITT)
+    target_include_directories(autopas SYSTEM PUBLIC ${AUTOPAS_ITT_INCLUDE_DIR})
+    target_link_libraries(autopas PUBLIC ${AUTOPAS_ITT_LIBRARY} ${CMAKE_DL_LIBS})
+endif ()
+
 # Namespaced alias so consumers (e.g. via FetchContent / add_subdirectory) can link a stable,
 # collision-safe target name and use `if (NOT TARGET AutoPas::autopas)` guards
 if (NOT TARGET AutoPas::autopas)

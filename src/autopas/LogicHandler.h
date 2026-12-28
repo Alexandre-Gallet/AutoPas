@@ -27,6 +27,7 @@
 #include "autopas/tuning/selectors/ContainerSelectorInfo.h"
 #include "autopas/tuning/selectors/TraversalSelector.h"
 #include "autopas/utils/ArrayUtils.h"
+#include "autopas/utils/IttTask.h"
 #include "autopas/utils/NumParticlesEstimator.h"
 #include "autopas/utils/StaticContainerSelector.h"
 #include "autopas/utils/Timer.h"
@@ -1122,9 +1123,12 @@ IterationMeasurements LogicHandler<Particle_T>::computeInteractions(Functor &fun
 #endif
     // The tuning timer also includes traversal setup on iterations that reuse the list.
     utils::Timer actualRebuild;
-    actualRebuild.start();
-    _currentContainer->rebuildNeighborLists(&traversal);
-    _interactionTimeTotals.rebuildTime += actualRebuild.stop();
+    {
+      AUTOPAS_ITT_TASK("NeighborListRebuild");
+      actualRebuild.start();
+      _currentContainer->rebuildNeighborLists(&traversal);
+      _interactionTimeTotals.rebuildTime += actualRebuild.stop();
+    }
     ++_interactionTimeTotals.rebuildCount;
     _interactionTimeTotals.rebuildPhases += _currentContainer->getLastRebuildPhaseTimes();
 #ifdef AUTOPAS_LOG_NEIGHBOR_GAPS
@@ -1153,9 +1157,12 @@ IterationMeasurements LogicHandler<Particle_T>::computeInteractions(Functor &fun
     functor.initializeNeighborList(this->begin(IteratorBehavior::ownedOrHalo));
   }
 
-  timerComputeInteractions.start();
-  _currentContainer->computeInteractions(&traversal);
-  timerComputeInteractions.stop();
+  {
+    AUTOPAS_ITT_TASK(utils::ittTraversalName(functor.getName()));
+    timerComputeInteractions.start();
+    _currentContainer->computeInteractions(&traversal);
+    timerComputeInteractions.stop();
+  }
 
   timerComputeRemainder.start();
   const bool newton3 = autoTuner.getCurrentConfig().newton3;
