@@ -240,6 +240,19 @@ TEST_P(VerletListsReferencesTest, testBuildAndIterateTriwise) {
   buildAndTraverse(functor, autopas::InteractionTypeOption::triwise, {{3.25, 3., 3.}, {3.75, 3., 3.}, {3.5, 3.5, 3.}});
 }
 
+TEST_P(VerletListsReferencesTest, neighborGapHistogramUsesPhysicalSlotsAndOwnedCenters) {
+  Backend container(boxMin, boxMax, cutoff, skin, Backend::VerletSoA, GetParam());
+  container.addParticle({{1.1, 3., 3.}, {}, 40});
+  container.addParticle({{3., 3., 3.}, {}, 90, autopas::OwnershipState::dummy});
+  container.addParticle({{1.5, 3., 3.}, {}, 10});
+  container.addHaloParticle({{0.8, 3., 3.}, {}, 25, autopas::OwnershipState::halo});
+  MPairwiseFunctor functor;
+  PairTraversal traversal(functor, dataLayout, newton3);
+  container.rebuildNeighborLists(&traversal);
+  // Slots 0 and 2 contribute both directions. Their edges to halo slot 3 contribute once each.
+  EXPECT_THAT(container.getNeighborGapHistogram(), ::testing::ElementsAre(0, 1, 2, 1));
+}
+
 TEST_P(VerletListsReferencesTest, testCutoffAndSkin) {
   // create the container and the particles. The particles are at x = 2 and x = 3.1 because cutoff = 1 and skin = 0.2,
   // while the y and z components are equal

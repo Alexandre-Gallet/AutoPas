@@ -38,6 +38,10 @@
 #include "autopas/utils/logging/IterationMeasurements.h"
 #include "autopas/utils/logging/LiveInfoLogger.h"
 #include "autopas/utils/logging/Logger.h"
+#ifdef AUTOPAS_LOG_NEIGHBOR_GAPS
+#include "autopas/containers/verletListsCellBased/verletListsReferences/VerletListsReferences.h"
+#include "autopas/utils/logging/NeighborGapLogger.h"
+#endif
 #include "autopas/utils/markParticleAsDeleted.h"
 
 namespace autopas {
@@ -78,6 +82,9 @@ class LogicHandler {
         _iterationLogger(outputSuffix,
                          std::any_of(tunerManager->getAutoTuners().begin(), tunerManager->getAutoTuners().end(),
                                      [](const auto &tuner) { return tuner.second->canMeasureEnergy(); })),
+#ifdef AUTOPAS_LOG_NEIGHBOR_GAPS
+        _neighborGapLogger(outputSuffix),
+#endif
         _flopLogger(outputSuffix),
         _liveInfoLogger(outputSuffix) {
     using namespace autopas::utils::ArrayMath::literals;
@@ -940,6 +947,10 @@ class LogicHandler {
    * Logger for configuration used and time spent breakdown of iteratePairwise.
    */
   IterationLogger _iterationLogger;
+#ifdef AUTOPAS_LOG_NEIGHBOR_GAPS
+  /** Writes one histogram per actual reference-backed Verlet rebuild. */
+  NeighborGapLogger _neighborGapLogger;
+#endif
 
   /**
    * Tells if dynamic rebuild is necessary currently
@@ -1116,6 +1127,11 @@ IterationMeasurements LogicHandler<Particle_T>::computeInteractions(Functor &fun
     _interactionTimeTotals.rebuildTime += actualRebuild.stop();
     ++_interactionTimeTotals.rebuildCount;
     _interactionTimeTotals.rebuildPhases += _currentContainer->getLastRebuildPhaseTimes();
+#ifdef AUTOPAS_LOG_NEIGHBOR_GAPS
+    if (const auto *referenceLists = dynamic_cast<const VerletListsReferences<Particle_T> *>(_currentContainer.get())) {
+      _neighborGapLogger.log(_iteration, _interactionTimeTotals.rebuildCount, referenceLists->getNeighborGapHistogram());
+    }
+#endif
 #ifdef AUTOPAS_ENABLE_DYNAMIC_CONTAINERS
     this->resetNeighborListsInvalidDoDynamicRebuild();
     if (not autoTuner.inTuningPhase()) {
